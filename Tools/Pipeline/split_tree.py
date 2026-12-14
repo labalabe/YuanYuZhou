@@ -7,11 +7,11 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from artpath import map_in, map_out, map_prev  # noqa: E402
+from artpath import map_asset, map_in, map_out, map_prev  # noqa: E402
 
 import numpy as np
 
-SRC = map_out(r"E:\unityhud\ZombieForestVR\Assets\Resources\Tree\hero_tree.obj")
+SRC = map_asset(r"E:\unityhud\ZombieForestVR\Assets\SourceModels\hero_tree_4in1.obj")
 OUT_DIR = map_out(r"E:\unityhud\ZombieForestVR\Assets\Resources\Tree")
 OUT_OBJ = os.path.join(OUT_DIR, "hero_tree_single.obj")
 OUT_MTL = os.path.join(OUT_DIR, "hero_tree_single.mtl")
