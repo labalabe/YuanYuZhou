@@ -54,4 +54,47 @@ public static class ForestPreview
         File.WriteAllBytes(path, tex.EncodeToPNG());
         Debug.Log("[ForestPreview] saved " + path);
     }
+
+    /// <summary>
+    /// 远景机位：站得高一点、往林子深处看，用来做封面 / 结束页的背景块。
+    /// 与 Render() 用同一套 ForestBuilder 与光照，只是机位不同。
+    /// </summary>
+    [MenuItem("Tools/ZombieForest/⑥b 渲染森林远景")]
+    public static void RenderWide()
+    {
+        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+        ForestBuilder.Build();
+
+        var inst = Object.FindObjectOfType<InstancedFoliage>();
+        if (inst != null) inst.DrawNow();
+
+        var camGo = new GameObject("Cam");
+        camGo.tag = "MainCamera";
+        var cam = camGo.AddComponent<Camera>();
+        cam.fieldOfView = 55f;
+        cam.nearClipPlane = 0.05f;
+        cam.farClipPlane = 400f;
+        cam.clearFlags = CameraClearFlags.SolidColor;
+        cam.backgroundColor = new Color(0.56f, 0.68f, 0.62f);
+
+        cam.transform.position = new Vector3(-2.5f, 2.6f, -3.5f);
+        cam.transform.LookAt(new Vector3(15f, 1.6f, 24f));
+
+        var rt = new RenderTexture(W, H, 24);
+        cam.targetTexture = rt;
+        cam.Render();
+        if (inst != null) inst.DrawNow();
+        cam.Render();
+
+        RenderTexture.active = rt;
+        var tex = new Texture2D(W, H, TextureFormat.RGB24, false);
+        tex.ReadPixels(new Rect(0, 0, W, H), 0, 0);
+        tex.Apply();
+        RenderTexture.active = null;
+
+        var path = "E:/neat/hands_src/forest_preview_wide.png";
+        File.WriteAllBytes(path, tex.EncodeToPNG());
+        Debug.Log("[ForestPreview] saved " + path);
+    }
 }
