@@ -1,0 +1,28 @@
+# ============================================================
+# 配套后端镜像（Spring Boot 3.3.5 / Java 17）
+# 多阶段：Maven 构建 -> JRE 运行，最终镜像不含源码与构建缓存
+# ============================================================
+FROM maven:3.9-eclipse-temurin-17 AS build
+
+WORKDIR /src
+
+# 先只拷 pom，利用 layer 缓存把依赖下载与源码变更解耦
+COPY Server/pom.xml ./pom.xml
+RUN mvn -B -q dependency:go-offline
+
+COPY Server/src ./src
+RUN mvn -B -q clean package -DskipTests
+
+# ---------- 运行阶段 ----------
+FROM eclipse-temurin:17-jre-alpine
+
+RUN addgroup -S app && adduser -S app -G app
+WORKDIR /app
+
+COPY --from=build /src/target/zombie-server.jar /app/app.jar
+
+USER app
+EXPOSE 8080
+
+# 与 Server/run.bat 保持一致的内存与 GC 策略（2C2G 级别的机器够用）
+ENTRYPOINT ["java", "-Xmx256m", "-XX:+UseSerialGC", "-Dfile.encoding=UTF-8", "-jar", "/app/app.jar"]

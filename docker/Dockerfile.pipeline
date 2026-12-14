@@ -1,0 +1,29 @@
+# ============================================================
+# 素材管线镜像：Python + numpy/scipy/Pillow/fast-simplification
+# 构建上下文为项目根（见 docker-compose.yml 的 context: ..）
+# ============================================================
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    ART_IN=/art/in \
+    ART_OUT=/work/Assets/Resources \
+    ART_PREVIEW=/art/out/preview
+
+# Pillow 的部分格式依赖这些运行库；slim 里没有，显式补上
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libjpeg62-turbo libpng16-16 \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /work
+
+COPY Tools/Pipeline/requirements.txt /tmp/requirements.txt
+RUN pip install -r /tmp/requirements.txt
+
+COPY Tools/Pipeline /work/Tools/Pipeline
+
+WORKDIR /work/Tools/Pipeline
+
+ENTRYPOINT ["python"]
+CMD ["selftest.py"]

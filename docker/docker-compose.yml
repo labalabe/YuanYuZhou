@@ -1,0 +1,77 @@
+# ============================================================
+# 《尸潮森林》容器编排
+#
+#   docker compose --profile pipeline run --rm pipeline selftest.py   # 素材管线自检
+#   docker compose --profile pipeline run --rm pipeline <script>.py   # 跑具体管线脚本
+#   docker compose --profile backend up -d                            # 数据库 + 后端
+#
+# 说明：Unity 编辑器本身不容器化（见 docker/README.md），
+#       这里只编排「素材处理」与「配套后端」两类可无 GUI 运行的工作负载。
+# ============================================================
+name: zombie-forest-vr
+
+services:
+  # ---------- 素材管线 ----------
+  pipeline:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.pipeline
+    image: zombie-forest-vr/pipeline:1.0
+    profiles: ["pipeline"]
+    volumes:
+      # 直接写回工程资源目录，容器内即可产出 Unity 可用素材
+      - ../Assets:/work/Assets
+      # 输入素材放在 docker/art-in（不入库，见 .gitignore）
+      - ./art-in:/art/in:ro
+      - ./art-out:/art/out
+    working_dir: /work/Tools/Pipeline
+    command: ["selftest.py"]
+
+  # ---------- 数据库 ----------
+  mysql:
+    image: mysql:8.4
+    profiles: ["backend"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_dev_only}
+      MYSQL_DATABASE: zombie_forest
+      MYSQL_USER: zombie_app
+      MYSQL_PASSWORD: ${DB_PASSWORD:-Zombie@2026}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # 首次启动自动建表；脚本本身带 IF NOT EXISTS，重复执行安全
+      - ../Server/db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    ports:
+      - "3306:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p${MYSQL_ROOT_PASSWORD:-root_dev_only}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+
+  # ---------- 后端服务 ----------
+  server:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.server
+    image: zombie-forest-vr/server:1.0
+    profiles: ["backend"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      # application.yml 里写的是 127.0.0.1，容器内必须指向服务名
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/zombie_forest?useSSL=false&serverTimezone=Asia/Shanghai&characterEncoding=UTF-8&allowPublicKeyRetrieval=true
+      DB_PASSWORD: ${DB_PASSWORD:-Zombie@2026}
+      JWT_SECRET: ${JWT_SECRET:-zombie-forest-vr-dev-secret-key-do-not-use-in-prod-2026}
+      TZ: Asia/Shanghai
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+volumes:
+  mysql-data:

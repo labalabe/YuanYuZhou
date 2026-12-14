@@ -1,0 +1,6 @@
+# 素材管线依赖（Docker 镜像与本地 venv 共用）
+# 版本范围留小窗口，保证可复现又不必跟每个 patch 版本
+numpy>=1.26,<3
+scipy>=1.11,<2
+Pillow>=10.0,<12
+fast-simplification>=0.1.7,<1
