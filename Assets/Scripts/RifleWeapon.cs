@@ -1,0 +1,933 @@
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.XR;
+
+public enum GunKind { Rifle, Assault, Shotgun }
+
+/// <summary>
+/// Right-hand firearm: hitscan fire, hold grip to aim (FOV zoom), A/B to reload.
+/// 三种型号共用一套逻辑：步枪/突击步枪单发，霰弹枪一次多弹丸。
+/// Aims from the headset camera so targets are easy to hit in VR.
+/// </summary>
+public class RifleWeapon : MonoBehaviour
+{
+    public Transform Hand;
+    public Camera AimCamera;
+    public HitFeedback Feedback;
+    /// <summary>XR Origin root; its colliders are ignored so the shot never stops on the player.</summary>
+    public Transform PlayerRoot;
+
+    [Header("Gun")]
+    public GunKind kind = GunKind.Rifle;
+
+    public int baseMagazineSize = 30;
+    public float baseReloadTime = 1.4f;
+    /// <summary>运行时生效值，已叠加词条。HUD 读这个。</summary>
+    public int magazineSize = 30;
+    public float reloadTime = 1.4f;
+    public float damage = 45f;
+    public float headshotMultiplier = 2.4f;
+    public float fireInterval = 0.12f;
+
+    [Header("瞄准吸附")]
+    public bool aimAssist = true;
+    /// <summary>准星与僵尸头部的夹角在此范围内才会被吸</summary>
+    public float aimAssistDegrees = 5f;
+    /// <summary>吸附强度：0 不吸，1 完全对准</summary>
+    [Range(0f, 1f)] public float aimAssistStrength = 0.65f;
+    public float aimAssistRange = 30f;
+
+    // 手枪模型尺寸（用于进化配件定位）
+    float _pistolLen = 0.30f;
+    float _pistolZ0 = 0.02f;
+    float _pistolYTop = 0.13f;
+    public float range = 70f;
+
+    int _ammo;
+    bool _reloading;
+    bool _aiming;
+    int _pellets = 1;
+    float _spreadDeg;
+    GameObject _rifleRoot;
+    Transform _muzzle;
+    Vector3 _rifleBasePos;
+    float _recoil;
+    GameObject _crosshair;
+    GameObject _flash;
+    float _flashTimer;
+    float _nextFire;
+    float _regenAcc;      // AMMO REGEN 计时器
+
+    static bool _loggedSupport;
+    float _noDeviceTime;
+    bool _warnedNoDevice;
+    readonly RaycastHit[] _hits = new RaycastHit[24];
+
+    /// <summary>射击起点：枪口（模型没建好时退回相机/手）。</summary>
+    Vector3 MuzzleOrigin
+    {
+        get
+        {
+            if (_muzzle != null) return _muzzle.position;
+            if (AimCamera != null) return AimCamera.transform.position;
+            return Hand != null ? Hand.position : transform.position;
+        }
+    }
+
+    /// <summary>射击方向：枪管朝向（跟随手部俯仰）。</summary>
+    Vector3 MuzzleDir
+    {
+        get
+        {
+            if (_muzzle != null) return _muzzle.forward;
+            if (AimCamera != null) return AimCamera.transform.forward;
+            return Hand != null ? Hand.forward : transform.forward;
+        }
+    }
+
+    public int Ammo { get { return _ammo; } }
+    public bool IsReloading { get { return _reloading; } }
+
+    void Start()
+    {
+        ApplyKindStats();
+        _ammo = magazineSize;
+        BuildRifle();
+        BuildCrosshair();
+    }
+
+    /// <summary>切换枪种（步枪 / 突击步枪 / 霰弹枪），立即重建外观并补满弹药。</summary>
+    public void SetKind(GunKind k)
+    {
+        kind = k;
+        ApplyKindStats();
+        _ammo = magazineSize;
+        if (_rifleRoot != null)
+        {
+            RuntimeUtil.Kill(_rifleRoot);
+            _rifleRoot = null;
+            BuildRifle();
+        }
+    }
+
+    /// <summary>整体显示/隐藏（只带刀时收起枪身和准星）。</summary>
+    public void SetVisible(bool on)
+    {
+        enabled = on;
+        if (_rifleRoot != null) _rifleRoot.SetActive(on);
+        if (_crosshair != null) _crosshair.SetActive(on);
+        if (_flash != null && !on) _flash.SetActive(false);
+    }
+
+    /// <summary>按枪种套基础数值，再叠加词条。</summary>
+    void ApplyKindStats()
+    {
+        switch (kind)
+        {
+            case GunKind.Assault:
+                baseMagazineSize = 45;
+                baseReloadTime = 1.7f;
+                damage = 22f;
+                fireInterval = 0.075f;
+                headshotMultiplier = 2.0f;
+                _pellets = 1;
+                _spreadDeg = 1.4f;
+                break;
+
+            case GunKind.Shotgun:
+                baseMagazineSize = 6;
+                baseReloadTime = 2.2f;
+                damage = 18f;
+                fireInterval = 0.55f;
+                headshotMultiplier = 1.6f;
+                _pellets = 8;
+                _spreadDeg = 6f;
+                break;
+
+            default:
+                baseMagazineSize = 30;
+                baseReloadTime = 1.4f;
+                damage = 45f;
+                fireInterval = 0.12f;
+                headshotMultiplier = 2.4f;
+                _pellets = 1;
+                _spreadDeg = 0f;
+                break;
+        }
+
+        magazineSize = Mathf.RoundToInt((baseMagazineSize + Perks.MagazineBonus) * Perks.LoadoutGunMagMul);
+        reloadTime = baseReloadTime * Perks.ReloadMul;
+        fireInterval *= Perks.LoadoutGunRateMul;
+        fireInterval *= Perks.GunFireRateMul;      // 过载核心：射速更快
+    }
+
+    /// <summary>
+    /// 拿到进化卡后重建外观（枪身发光件、枪口能量环等）。
+    /// 数值不用重建——FireRay 每发都从 Perks 读当前倍率。
+    /// </summary>
+    public void RebuildVisual()
+    {
+        if (_rifleRoot != null)
+        {
+            RuntimeUtil.Kill(_rifleRoot);
+            _rifleRoot = null;
+        }
+        BuildRifle();
+    }
+
+    /// <summary>词条变化后刷新弹匣容量与换弹速度。扩容时直接补满。</summary>
+    public void ApplyPerks()
+    {
+        int prev = magazineSize;
+        ApplyKindStats();
+        if (magazineSize > prev) _ammo = magazineSize;
+        else if (_ammo > magazineSize) _ammo = magazineSize;
+    }
+
+    void BuildRifle()
+    {
+        if (Hand == null) return;
+        _rifleRoot = new GameObject("Rifle");
+        _rifleRoot.transform.SetParent(Hand, false);
+        _rifleRoot.transform.localPosition = new Vector3(0f, -0.02f, 0.16f);
+        // 枪口瞄准后，这个俯仰角会直接变成弹道下偏，-8° 太明显，收到 -5°
+        _rifleRoot.transform.localRotation = Quaternion.Euler(-5f, 0f, 0f);
+        _rifleBasePos = _rifleRoot.transform.localPosition;
+
+        // 等离子炮用的是设定稿做的面片，直接替代整套程序化几何
+        if (Perks.IsPlasma)
+        {
+            BuildPlasmaShell();
+            return;
+        }
+
+        // 有手枪模型就用模型；没有则继续走程序化几何
+        if (BuildPistol())
+        {
+            if (Perks.IsOvercharge) BuildPistolEvoKit();
+            return;
+        }
+
+        var body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        body.name = "Receiver";
+        body.transform.SetParent(_rifleRoot.transform, false);
+        body.transform.localPosition = new Vector3(0f, 0f, 0.12f);
+        body.transform.localScale = new Vector3(0.10f, 0.09f, 0.28f);
+        RuntimeUtil.Kill(body.GetComponent<Collider>());
+        // 枪身配色区分型号：突击偏冷蓝、霰弹偏木棕
+        Color bodyColor = kind == GunKind.Assault ? new Color(0.14f, 0.17f, 0.24f)
+                        : kind == GunKind.Shotgun ? new Color(0.30f, 0.19f, 0.12f)
+                        : new Color(0.18f, 0.19f, 0.20f);
+        body.GetComponent<Renderer>().sharedMaterial = GunMaterial(bodyColor);
+
+        var barrel = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        barrel.name = "Barrel";
+        barrel.transform.SetParent(_rifleRoot.transform, false);
+        barrel.transform.localPosition = new Vector3(0f, 0.01f, 0.36f);
+        barrel.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        barrel.transform.localScale = new Vector3(0.022f, 0.16f, 0.022f);
+        RuntimeUtil.Kill(barrel.GetComponent<Collider>());
+        barrel.GetComponent<Renderer>().sharedMaterial = GunMaterial(new Color(0.28f, 0.29f, 0.31f));
+
+        var stock = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        stock.name = "Stock";
+        stock.transform.SetParent(_rifleRoot.transform, false);
+        stock.transform.localPosition = new Vector3(0f, -0.03f, -0.06f);
+        stock.transform.localScale = new Vector3(0.08f, 0.11f, 0.20f);
+        RuntimeUtil.Kill(stock.GetComponent<Collider>());
+        stock.GetComponent<Renderer>().sharedMaterial = GunMaterial(new Color(0.30f, 0.20f, 0.12f));
+
+        var scope = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        scope.name = "Scope";
+        scope.transform.SetParent(_rifleRoot.transform, false);
+        scope.transform.localPosition = new Vector3(0f, 0.08f, 0.14f);
+        scope.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        scope.transform.localScale = new Vector3(0.035f, 0.08f, 0.035f);
+        RuntimeUtil.Kill(scope.GetComponent<Collider>());
+        scope.GetComponent<Renderer>().sharedMaterial = GunMaterial(new Color(0.10f, 0.11f, 0.12f));
+
+        var muzzleGo = new GameObject("Muzzle");
+        muzzleGo.transform.SetParent(_rifleRoot.transform, false);
+        muzzleGo.transform.localPosition = new Vector3(0f, 0.01f, 0.52f);
+        _muzzle = muzzleGo.transform;
+
+        // Muzzle flash: a small emissive sphere flashed for a few frames per shot.
+        _flash = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        _flash.name = "Muzzle Flash";
+        RuntimeUtil.Kill(_flash.GetComponent<Collider>());
+        _flash.transform.SetParent(_muzzle, false);
+        _flash.transform.localScale = Vector3.one * 0.07f;
+        Color flashCol = Perks.IsPlasma ? new Color(0.4f, 1f, 0.95f)
+                       : Perks.IsOvercharge ? new Color(0.55f, 0.95f, 1f)
+                       : new Color(1f, 0.75f, 0.3f);
+        _flash.GetComponent<Renderer>().sharedMaterial = Glow(flashCol, 2.2f);
+        _flash.SetActive(false);
+
+        BuildEvoKit();
+    }
+
+    /// <summary>
+    /// 手枪模型（Resources/Weapons/pistol.obj）。模型是枪口朝 -X 导出的，旋转 90° 让枪口朝 +Z。
+    /// 缩放到 30cm 长，并按包围盒把枪放到手上——模型的 pivot 不在握把上，硬编码位移会错。
+    /// </summary>
+    bool BuildPistol()
+    {
+        var prefab = Resources.Load<GameObject>("Weapons/pistol");
+        if (prefab == null) return false;
+
+        var model = Instantiate(prefab, _rifleRoot.transform, false);
+        model.name = "Pistol";
+        var mf = model.GetComponentInChildren<MeshFilter>();
+        if (mf == null || mf.sharedMesh == null)
+        {
+            RuntimeUtil.Kill(model);
+            return false;
+        }
+
+        Bounds mb = mf.sharedMesh.bounds;              // 未缩放：长度沿 X
+        float s = 0.30f / Mathf.Max(0.01f, mb.size.x); // 目标长度 30cm
+        model.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+        model.transform.localScale = Vector3.one * s;
+
+        // 绕 Y 转 90° 后：z' = -x*s，y' = y*s
+        float zMin = -mb.max.x * s;
+        float zMax = -mb.min.x * s;
+        float yMin = mb.min.y * s;
+        model.transform.localPosition = new Vector3(0f, -0.075f - yMin, 0.02f - zMin);
+
+        _pistolLen = zMax - zMin;
+        _pistolZ0 = 0.02f;
+        _pistolYTop = -0.075f + (mb.max.y - mb.min.y) * s;
+
+        var mat = GunMaterial(new Color(0.21f, 0.22f, 0.24f));
+        mat.SetFloat("_Glossiness", 0.30f);
+        foreach (var r in model.GetComponentsInChildren<MeshRenderer>())
+            r.sharedMaterial = mat;
+
+        var muzzleGo = new GameObject("Muzzle");
+        muzzleGo.transform.SetParent(_rifleRoot.transform, false);
+        muzzleGo.transform.localPosition = new Vector3(
+            0f,
+            -0.075f + (mb.max.y - mb.min.y) * s * 0.62f,
+            0.02f + (zMax - zMin) * 0.94f);
+        _muzzle = muzzleGo.transform;
+
+        _flash = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        _flash.name = "Muzzle Flash";
+        RuntimeUtil.Kill(_flash.GetComponent<Collider>());
+        _flash.transform.SetParent(_muzzle, false);
+        _flash.transform.localScale = Vector3.one * 0.055f;
+        _flash.GetComponent<Renderer>().sharedMaterial = Glow(new Color(1f, 0.75f, 0.3f), 0.9f);
+        _flash.SetActive(false);
+        return true;
+    }
+
+    /// <summary>过载核心：套筒上加两条冰蓝导轨、枪口加一个能量环。</summary>
+    void BuildPistolEvoKit()
+    {
+        // 位置按手枪包围盒算，不能沿用程序化枪身的坐标
+        float railY = _pistolYTop - 0.030f;
+        float railZ = _pistolZ0 + _pistolLen * 0.58f;
+        for (int side = -1; side <= 1; side += 2)
+        {
+            var rail = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            rail.name = "Energy Rail";
+            rail.transform.SetParent(_rifleRoot.transform, false);
+            rail.transform.localPosition = new Vector3(side * 0.030f, railY, railZ);
+            rail.transform.localScale = new Vector3(0.004f, 0.011f, _pistolLen * 0.42f);
+            RuntimeUtil.Kill(rail.GetComponent<Collider>());
+            rail.GetComponent<Renderer>().sharedMaterial = Glow(new Color(0.35f, 0.88f, 1f), 0.95f);
+        }
+
+        if (_muzzle != null)
+        {
+            var ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            ring.name = "Muzzle Ring";
+            ring.transform.SetParent(_muzzle, false);
+            ring.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            ring.transform.localScale = new Vector3(0.027f, 0.010f, 0.027f);
+            RuntimeUtil.Kill(ring.GetComponent<Collider>());
+            ring.GetComponent<Renderer>().sharedMaterial = Glow(new Color(0.45f, 0.95f, 1f), 0.95f);
+        }
+    }
+
+    /// <summary>
+    /// 等离子炮的 3D 模型（Resources/Weapons/plasma_cannon.obj，已从 190 万面减到 8000 面）。
+    /// 模型长度沿 X，旋转 90° 让炮口朝 +Z，再按包围盒对到手上。
+    /// 贴图用了 albedo / normal / emissive / 打包好的 metallic-smoothness。
+    /// </summary>
+    bool BuildCannonModel()
+    {
+        var prefab = Resources.Load<GameObject>("Weapons/plasma_cannon");
+        if (prefab == null) return false;
+
+        var model = Instantiate(prefab, _rifleRoot.transform, false);
+        model.name = "Plasma Cannon";
+        var mf = model.GetComponentInChildren<MeshFilter>();
+        if (mf == null || mf.sharedMesh == null)
+        {
+            RuntimeUtil.Kill(model);
+            return false;
+        }
+
+        Bounds mb = mf.sharedMesh.bounds;
+        const float targetLen = 0.46f;
+        float s = targetLen / Mathf.Max(0.01f, mb.size.x);
+        model.transform.localRotation = Quaternion.Euler(0f, -90f, 0f);
+        model.transform.localScale = Vector3.one * s;
+
+        // 绕 Y 转 -90°：x' = -z*s，z' = x*s
+        float zMin = mb.min.x * s;
+        float zMax = mb.max.x * s;
+        float yMin = mb.min.y * s;
+        model.transform.localPosition = new Vector3(0f, -0.10f - yMin, 0.02f - zMin);
+
+        var mat = CannonMaterial();
+        if (mat != null)
+            foreach (var r in model.GetComponentsInChildren<MeshRenderer>())
+                r.sharedMaterial = mat;
+
+        var muzzleGo = new GameObject("Muzzle");
+        muzzleGo.transform.SetParent(_rifleRoot.transform, false);
+        muzzleGo.transform.localPosition = new Vector3(
+            0f,
+            -0.10f + (mb.max.y - mb.min.y) * s * 0.55f,
+            0.02f + (zMax - zMin) * 0.96f);
+        _muzzle = muzzleGo.transform;
+
+        _flash = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        _flash.name = "Muzzle Flash";
+        RuntimeUtil.Kill(_flash.GetComponent<Collider>());
+        _flash.transform.SetParent(_muzzle, false);
+        _flash.transform.localScale = Vector3.one * 0.10f;
+        _flash.GetComponent<Renderer>().sharedMaterial = Glow(new Color(0.4f, 1f, 0.9f), 0.95f);
+        _flash.SetActive(false);
+        return true;
+    }
+
+    static bool _cannonMatTried;
+    static Material _cannonMat;
+
+    static Material CannonMaterial()
+    {
+        if (_cannonMatTried) return _cannonMat;
+        _cannonMatTried = true;
+
+        var albedo = Resources.Load<Texture2D>("Weapons/cannon_albedo");
+        if (albedo == null) return null;
+
+        var m = new Material(Shader.Find("Standard"));
+        m.mainTexture = albedo;
+        var normal = Resources.Load<Texture2D>("Weapons/cannon_normal");
+        if (normal != null)
+        {
+            m.EnableKeyword("_NORMALMAP");
+            m.SetTexture("_BumpMap", normal);
+            m.SetFloat("_BumpScale", 1f);
+        }
+        var emis = Resources.Load<Texture2D>("Weapons/cannon_emissive");
+        if (emis != null)
+        {
+            m.EnableKeyword("_EMISSION");
+            m.SetTexture("_EmissionMap", emis);
+            m.SetColor("_EmissionColor", new Color(1f, 1f, 1f));
+        }
+        var smooth = Resources.Load<Texture2D>("Weapons/cannon_smoothness");
+        if (smooth != null)
+        {
+            m.EnableKeyword("_METALLICGLOSSMAP");
+            m.SetTexture("_MetallicGlossMap", smooth);
+            m.SetFloat("_GlossMapScale", 1f);
+        }
+        m.SetFloat("_Glossiness", 0.85f);
+        _cannonMat = m;
+        return m;
+    }
+
+    /// <summary>
+    /// 等离子炮的外观：用设定稿的侧视图 + 顶视图做成十字卡片。
+    /// 低头看枪看到顶面、抬枪时看到侧影，和真实持枪的观察方式一致。
+    /// </summary>
+    void BuildPlasmaShell()
+    {
+        if (BuildCannonModel()) return;
+
+        var sideTex = WeaponCards.Load("cannon_side");
+        var topTex = WeaponCards.Load("cannon_top");
+        const float L = 0.46f;
+
+        if (sideTex != null)
+        {
+            var side = new GameObject("Cannon Side");
+            side.transform.SetParent(_rifleRoot.transform, false);
+            side.transform.localPosition = new Vector3(0f, -0.062f, 0.02f);
+            side.AddComponent<MeshFilter>().sharedMesh = WeaponCards.Side(sideTex, L, true);
+            side.AddComponent<MeshRenderer>().sharedMaterial = Foliage.CutoutUnlit(sideTex);
+        }
+
+        if (topTex != null)
+        {
+            var top = new GameObject("Cannon Top");
+            top.transform.SetParent(_rifleRoot.transform, false);
+            top.transform.localPosition = new Vector3(0f, 0.022f, 0.02f);
+            top.AddComponent<MeshFilter>().sharedMesh = WeaponCards.Top(topTex, L, true);
+            top.AddComponent<MeshRenderer>().sharedMaterial = Foliage.CutoutUnlit(topTex);
+        }
+
+        var muzzleGo = new GameObject("Muzzle");
+        muzzleGo.transform.SetParent(_rifleRoot.transform, false);
+        muzzleGo.transform.localPosition = new Vector3(0f, 0.0f, 0.44f);
+        _muzzle = muzzleGo.transform;
+
+        _flash = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        _flash.name = "Muzzle Flash";
+        RuntimeUtil.Kill(_flash.GetComponent<Collider>());
+        _flash.transform.SetParent(_muzzle, false);
+        _flash.transform.localScale = Vector3.one * 0.09f;
+        _flash.GetComponent<Renderer>().sharedMaterial = Glow(new Color(0.4f, 1f, 0.9f), 0.9f);
+        _flash.SetActive(false);
+    }
+
+    /// <summary>进化外观：过载=侧轨与枪口环，等离子=设定稿面片。</summary>
+    void BuildEvoKit()
+    {
+        if (Perks.IsOvercharge)
+        {
+            for (int side = -1; side <= 1; side += 2)
+            {
+                var rail = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                rail.name = "Energy Rail";
+                rail.transform.SetParent(_rifleRoot.transform, false);
+                rail.transform.localPosition = new Vector3(side * 0.053f, 0.004f, 0.14f);
+                rail.transform.localScale = new Vector3(0.006f, 0.020f, 0.20f);
+                RuntimeUtil.Kill(rail.GetComponent<Collider>());
+                rail.GetComponent<Renderer>().sharedMaterial = Glow(new Color(0.35f, 0.88f, 1f), 2.0f);
+            }
+
+            var ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            ring.name = "Muzzle Ring";
+            ring.transform.SetParent(_rifleRoot.transform, false);
+            ring.transform.localPosition = new Vector3(0f, 0.01f, 0.50f);
+            ring.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            ring.transform.localScale = new Vector3(0.040f, 0.010f, 0.040f);
+            RuntimeUtil.Kill(ring.GetComponent<Collider>());
+            ring.GetComponent<Renderer>().sharedMaterial = Glow(new Color(0.45f, 0.95f, 1f), 2.6f);
+
+            var ext = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            ext.name = "Barrel Ext";
+            ext.transform.SetParent(_rifleRoot.transform, false);
+            ext.transform.localPosition = new Vector3(0f, 0.01f, 0.44f);
+            ext.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            ext.transform.localScale = new Vector3(0.019f, 0.06f, 0.019f);
+            RuntimeUtil.Kill(ext.GetComponent<Collider>());
+            ext.GetComponent<Renderer>().sharedMaterial = GunMaterial(new Color(0.32f, 0.34f, 0.38f));
+        }
+        else if (Perks.IsPlasma)
+        {
+            var orb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            orb.name = "Plasma Orb";
+            orb.transform.SetParent(_rifleRoot.transform, false);
+            orb.transform.localPosition = new Vector3(0f, 0.01f, 0.50f);
+            orb.transform.localScale = Vector3.one * 0.052f;
+            RuntimeUtil.Kill(orb.GetComponent<Collider>());
+            orb.GetComponent<Renderer>().sharedMaterial = Glow(new Color(0.35f, 1f, 0.85f), 3.0f);
+
+            for (int i = 0; i < 3; i++)
+            {
+                var coil = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                coil.name = "Coil";
+                coil.transform.SetParent(_rifleRoot.transform, false);
+                coil.transform.localPosition = new Vector3(0f, 0.01f, 0.30f + i * 0.055f);
+                coil.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                coil.transform.localScale = new Vector3(0.034f, 0.008f, 0.034f);
+                RuntimeUtil.Kill(coil.GetComponent<Collider>());
+                coil.GetComponent<Renderer>().sharedMaterial = Glow(new Color(0.45f, 0.85f, 1f), 2.0f);
+            }
+        }
+        else
+        {
+            // 未进化也给一个准星点，枪身不至于太素
+            var dot = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            dot.name = "Sight Dot";
+            dot.transform.SetParent(_rifleRoot.transform, false);
+            dot.transform.localPosition = new Vector3(0f, 0.055f, 0.20f);
+            dot.transform.localScale = new Vector3(0.012f, 0.008f, 0.012f);
+            RuntimeUtil.Kill(dot.GetComponent<Collider>());
+            dot.GetComponent<Renderer>().sharedMaterial = Glow(new Color(1f, 0.55f, 0.25f), 1.6f);
+        }
+    }
+
+    static Material Glow(Color c, float intensity)
+    {
+        var m = new Material(Shader.Find("Standard"));
+        m.color = c;
+        m.EnableKeyword("_EMISSION");
+        // 没有后处理 Bloom 时，emission 超过 1 会被直接截断成白色，
+        // 所以把强度压在 1 以内，靠饱和的颜色本身发光。
+        m.SetColor("_EmissionColor", c * Mathf.Min(intensity, 1f));
+        return m;
+    }
+
+    static Material GunMaterial(Color c)
+    {
+        var m = new Material(Shader.Find("Standard"));
+        m.color = c;
+        return m;
+    }
+
+    void BuildCrosshair()
+    {
+        if (AimCamera == null) return;
+        _crosshair = new GameObject("Crosshair");
+        // 不再挂在相机上：改由枪口射线每帧定位，准星才和实际弹道一致
+        for (int i = 0; i < 4; i++)
+        {
+            var bar = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            bar.name = "Cross Bar";
+            bar.transform.SetParent(_crosshair.transform, false);
+            float a = i * Mathf.PI * 0.5f;
+            bar.transform.localPosition = new Vector3(Mathf.Cos(a) * 0.014f, Mathf.Sin(a) * 0.014f, 0f);
+            bar.transform.localRotation = Quaternion.Euler(0f, 0f, a * Mathf.Rad2Deg);
+            bar.transform.localScale = new Vector3(0.008f, 0.002f, 0.001f);
+            RuntimeUtil.Kill(bar.GetComponent<Collider>());
+            var m = new Material(Shader.Find("Unlit/Color"));
+            m.color = new Color(1f, 0.25f, 0.2f);
+            bar.GetComponent<Renderer>().sharedMaterial = m;
+        }
+    }
+
+    void Update()
+    {
+        // AMMO REGEN：弹匣未满且不在换弹时，每秒回 1 发。
+        // 放在设备检测之前——没连手柄也应该回弹。
+        if (Perks.Has(PerkId.AmmoRegen) && !_reloading && _ammo < magazineSize)
+        {
+            _regenAcc += Time.deltaTime;
+            while (_regenAcc >= 1f)
+            {
+                _regenAcc -= 1f;
+                if (_ammo < magazineSize) _ammo++;
+            }
+        }
+        else
+        {
+            _regenAcc = 0f;
+        }
+
+        UpdateCrosshair();
+
+        if (_flashTimer > 0f)
+        {
+            _flashTimer -= Time.deltaTime;
+            if (_flashTimer <= 0f && _flash != null) _flash.SetActive(false);
+        }
+
+        var right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+        if (!right.isValid)
+        {
+            _noDeviceTime += Time.deltaTime;
+            if (_noDeviceTime > 3f && !_warnedNoDevice)
+            {
+                _warnedNoDevice = true;
+                Debug.LogWarning("[Rifle] no right-hand XR device found; trigger cannot be read.");
+            }
+            return;
+        }
+        _noDeviceTime = 0f;
+        LogSupportOnce(right);
+
+        // Trigger: digital button usage OR the analog axis (PICO firmware differs).
+        if (Pressed(right, CommonUsages.triggerButton) || Analog(right, CommonUsages.trigger, 0.55f))
+            Fire();
+
+        // Grip: aim / zoom.
+        SetAim(Pressed(right, CommonUsages.gripButton) || Analog(right, CommonUsages.grip, 0.55f));
+
+        // A / B reload.
+        if (!_reloading && _ammo < magazineSize &&
+            (Pressed(right, CommonUsages.primaryButton) || Pressed(right, CommonUsages.secondaryButton)))
+            StartReload();
+
+        if (_recoil > 0f)
+        {
+            _recoil = Mathf.MoveTowards(_recoil, 0f, Time.deltaTime * 0.5f);
+            if (_rifleRoot != null)
+                _rifleRoot.transform.localPosition = _rifleBasePos + Vector3.back * _recoil;
+        }
+    }
+
+    static bool Pressed(InputDevice device, InputFeatureUsage<bool> usage)
+    {
+        return device.TryGetFeatureValue(usage, out bool v) && v;
+    }
+
+    static bool Analog(InputDevice device, InputFeatureUsage<float> usage, float threshold)
+    {
+        return device.TryGetFeatureValue(usage, out float v) && v >= threshold;
+    }
+
+    /// <summary>One-shot diagnostic so the logcat shows what this PICO firmware exposes.</summary>
+    static void LogSupportOnce(InputDevice d)
+    {
+        if (_loggedSupport) return;
+        _loggedSupport = true;
+        bool tb = d.TryGetFeatureValue(CommonUsages.triggerButton, out bool tbV);
+        bool tf = d.TryGetFeatureValue(CommonUsages.trigger, out float tfV);
+        bool gb = d.TryGetFeatureValue(CommonUsages.gripButton, out bool gbV);
+        bool gf = d.TryGetFeatureValue(CommonUsages.grip, out float gfV);
+        bool pb = d.TryGetFeatureValue(CommonUsages.primaryButton, out bool pbV);
+        bool sb = d.TryGetFeatureValue(CommonUsages.secondaryButton, out bool sbV);
+        Debug.Log("[Rifle] device=" + d.name +
+                  " triggerButton=" + tb + "(" + tbV + ")" +
+                  " trigger=" + tf + "(" + tfV.ToString("F2") + ")" +
+                  " gripButton=" + gb + "(" + gbV + ")" +
+                  " grip=" + gf + "(" + gfV.ToString("F2") + ")" +
+                  " primary=" + pb + "(" + pbV + ")" +
+                  " secondary=" + sb + "(" + sbV + ")");
+    }
+
+    void SetAim(bool on)
+    {
+        if (_aiming == on) return;
+        _aiming = on;
+        if (AimCamera != null) AimCamera.fieldOfView = on ? 40f : 70f;
+        if (_crosshair != null) _crosshair.transform.localScale = Vector3.one * (on ? 0.6f : 1f);
+    }
+
+    void Fire()
+    {
+        if (_reloading) return;
+        if (Time.time < _nextFire) return;
+        if (_ammo <= 0) { StartReload(); return; }
+
+        _nextFire = Time.time + fireInterval;
+        _ammo--;
+        _recoil = 0.05f;
+        _flashTimer = 0.05f;
+        if (_flash != null) _flash.SetActive(true);
+        ShooterRig.Pulse(XRNode.RightHand, 0.5f, 0.06f);
+
+        // 枪口射线瞄准：从枪口出发，沿枪管指向（带轻微吸附）
+        Vector3 origin = MuzzleOrigin;
+        Vector3 baseDir = AssistedDir(origin, MuzzleDir);
+
+        // 弹丸数 = 枪种基础弹丸（霰弹枪 8）+ 双发词条；一次射击只扣 1 发弹药
+        int pellets = _pellets + Perks.ExtraShots;
+        float spread = _spreadDeg > 0f ? _spreadDeg : (pellets > 1 ? 2.5f : 0f);
+        for (int s = 0; s < pellets; s++)
+        {
+            Vector3 dir = spread <= 0f
+                ? baseDir
+                : Quaternion.Euler(Random.Range(-spread, spread), Random.Range(-spread, spread), 0f) * baseDir;
+            Vector3 end = FireRay(origin, dir);
+            // 霰弹枪 8 条曳光太乱也费，只画主弹丸
+            if (s == 0 || pellets <= 3)
+                DrawTracer(_muzzle != null ? _muzzle.position : origin, end);
+        }
+
+        if (_ammo % 10 == 0) Debug.Log("[Rifle] fired, ammo=" + _ammo);
+    }
+
+    /// <summary>单条射线的命中判定与伤害结算，返回终点用于画曳光。</summary>
+    Vector3 FireRay(Vector3 origin, Vector3 dir)
+    {
+        Vector3 end = origin + dir * range;
+
+        // Pick the nearest hit that is not part of the player rig. Starting the ray
+        // inside the CharacterController used to swallow every shot.
+        int n = Physics.RaycastNonAlloc(origin, dir, _hits, range, ~0, QueryTriggerInteraction.Ignore);
+        int best = -1;
+        float bestDist = float.MaxValue;
+        for (int i = 0; i < n; i++)
+        {
+            var col = _hits[i].collider;
+            if (col == null) continue;
+            var root = col.transform.root;
+            if (PlayerRoot != null && (root == PlayerRoot || root == transform.root)) continue;
+            if (_hits[i].distance < bestDist) { bestDist = _hits[i].distance; best = i; }
+        }
+
+        if (best < 0) return end;
+
+        var hit = _hits[best];
+        end = hit.point;
+        var zombie = hit.collider.GetComponentInParent<Zombie>();
+        if (zombie != null && !zombie.IsDead)
+        {
+            bool head = zombie.IsHeadshot(hit.collider);
+            float dmg = head ? damage * headshotMultiplier : damage;
+            dmg *= Perks.BulletDamageMul;
+            dmg *= Perks.BerserkMul();       // 狂怒：血越少伤害越高
+            dmg *= Perks.GunEvoDamageMul;    // 进化：过载 / 等离子
+            bool crit = Random.value < Perks.CritChance;
+            if (crit) dmg *= 2f;
+
+            zombie.TakeDamage(dmg, head, hit.point);
+
+            // 等离子炮：命中点引发范围爆炸（主目标已吃过直击，这里只溅射其他僵尸）
+            if (Perks.PlasmaRadius > 0f)
+                Explode(hit.point, dmg * Perks.PlasmaDamageFrac, zombie);
+            if (Feedback != null)
+            {
+                // 已接入中文字体，伤害飘字可以用中文了
+                string tag = (head ? "爆头 " : "") + (crit ? "暴击 " : "");
+                Feedback.DamageText(hit.point, tag + "-" + Mathf.RoundToInt(dmg),
+                    head ? new Color(1f, 0.35f, 0.2f) : new Color(1f, 0.9f, 0.4f));
+                Feedback.HitBurst(hit.point, head ? Color.red : new Color(1f, 0.6f, 0.2f));
+            }
+        }
+        else if (Feedback != null)
+        {
+            Feedback.HitBurst(hit.point, new Color(0.85f, 0.85f, 0.7f));
+        }
+
+        if (zombie == null && Perks.PlasmaRadius > 0f)
+            Explode(hit.point, damage * Perks.PlasmaDamageFrac, null);
+
+        return end;
+    }
+
+    /// <summary>等离子炮的溅射伤害与爆点表现。</summary>
+    void Explode(Vector3 center, float dmg, Zombie primary)
+    {
+        float r = Perks.PlasmaRadius;
+        var cols = Physics.OverlapSphere(center, r, ~0, QueryTriggerInteraction.Ignore);
+        var seen = new HashSet<Zombie>();
+        for (int i = 0; i < cols.Length; i++)
+        {
+            var z = cols[i].GetComponentInParent<Zombie>();
+            if (z == null || z.IsDead || z == primary) continue;
+            if (!seen.Add(z)) continue;
+            z.TakeDamage(dmg, false, center);
+        }
+        StartCoroutine(BlastVisual(center, r));
+    }
+
+    IEnumerator BlastVisual(Vector3 center, float radius)
+    {
+        var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        go.name = "Plasma Blast";
+        RuntimeUtil.Kill(go.GetComponent<Collider>());
+        go.transform.position = center;
+        go.GetComponent<Renderer>().sharedMaterial = Glow(new Color(0.45f, 1f, 0.9f), 3f);
+
+        float t = 0f;
+        while (t < 0.18f)
+        {
+            t += Time.deltaTime;
+            float k = Mathf.Clamp01(t / 0.18f);
+            go.transform.localScale = Vector3.one * Mathf.Lerp(0.1f, radius * 2f, k);
+            yield return null;
+        }
+        RuntimeUtil.Kill(go);
+    }
+
+    void DrawTracer(Vector3 from, Vector3 to)
+    {
+        var go = new GameObject("Tracer");
+        var line = go.AddComponent<LineRenderer>();
+        line.positionCount = 2;
+        line.SetPosition(0, from);
+        line.SetPosition(1, to);
+        line.startWidth = 0.018f;
+        line.endWidth = 0.004f;
+        line.material = new Material(Shader.Find("Sprites/Default"));
+        // 进化后曳光变色：等离子青绿、过载冰蓝、原始橙黄
+        Color hot = Perks.IsPlasma ? new Color(0.45f, 1f, 0.9f)
+                  : Perks.IsOvercharge ? new Color(0.55f, 0.92f, 1f)
+                  : new Color(1f, 0.85f, 0.4f);
+        line.startColor = new Color(hot.r, hot.g, hot.b, 0.95f);
+        line.endColor = new Color(hot.r * 0.7f, hot.g * 0.5f, hot.b * 0.4f, 0f);
+        Destroy(go, 0.06f);
+    }
+
+    /// <summary>
+    /// 准星贴到枪口射线的落点上。枪口瞄准后准星必然偏离头显中心，
+    /// 所以它不能固定在眼前，得跟着弹道走；大小按距离补偿，远处也看得见。
+    /// </summary>
+    /// <summary>
+    /// 轻微吸附：准星附近的小角度内有僵尸头部时，把弹道往它那边偏一点。
+    /// 只做"轻推"而不是"锁定"——完全锁定会让玩家失去指向感，也容易吸到不想打的目标。
+    /// </summary>
+    Vector3 AssistedDir(Vector3 origin, Vector3 raw)
+    {
+        if (!aimAssist) return raw;
+        var list = Zombie.Active;
+        if (list.Count == 0) return raw;
+
+        float bestAngle = aimAssistDegrees;
+        Vector3 bestTarget = Vector3.zero;
+        bool found = false;
+
+        for (int i = 0; i < list.Count; i++)
+        {
+            var z = list[i];
+            if (z == null || !z.isActiveAndEnabled || z.IsDead) continue;
+
+            Vector3 to = z.HeadWorld - origin;
+            float d = to.magnitude;
+            if (d < 0.4f || d > aimAssistRange) continue;
+
+            float ang = Vector3.Angle(raw, to);
+            if (ang < bestAngle)
+            {
+                bestAngle = ang;
+                bestTarget = z.HeadWorld;
+                found = true;
+            }
+        }
+
+        if (!found) return raw;
+
+        Vector3 toward = (bestTarget - origin).normalized;
+        // 越接近准星吸得越实
+        float t = aimAssistStrength * Mathf.Lerp(1f, 0.55f, bestAngle / Mathf.Max(0.01f, aimAssistDegrees));
+        return Vector3.Slerp(raw, toward, t).normalized;
+    }
+
+    void UpdateCrosshair()
+    {
+        // 只带刀时枪和准星都收起来了，没必要每帧打射线
+        if (_crosshair == null || !_crosshair.activeInHierarchy) return;
+
+        Vector3 origin = MuzzleOrigin;
+        Vector3 dir = AssistedDir(origin, MuzzleDir);
+        float dist = 30f;
+        RaycastHit hit;
+        if (Physics.Raycast(origin, dir, out hit, range, ~0, QueryTriggerInteraction.Ignore))
+        {
+            bool self = PlayerRoot != null && hit.transform.IsChildOf(PlayerRoot);
+            if (!self) dist = hit.distance;
+        }
+
+        Vector3 point = origin + dir * dist;
+        _crosshair.transform.position = point;
+
+        Vector3 cam = AimCamera != null ? AimCamera.transform.position : origin;
+        Vector3 away = point - cam;
+        if (away.sqrMagnitude > 0.0001f)
+        {
+            _crosshair.transform.rotation = Quaternion.LookRotation(away.normalized, Vector3.up);
+            // 抵近/远处保持差不多的视觉大小
+            float k = Mathf.Clamp(dist / 1.2f, 0.5f, 6f);
+            _crosshair.transform.localScale = Vector3.one * k;
+        }
+    }
+
+    void StartReload()
+    {
+        if (_reloading) return;
+        StartCoroutine(ReloadRoutine());
+    }
+
+    IEnumerator ReloadRoutine()
+    {
+        _reloading = true;
+        ShooterRig.Pulse(XRNode.RightHand, 0.25f, 0.1f);
+        yield return new WaitForSeconds(reloadTime);
+        _ammo = magazineSize;
+        _reloading = false;
+        ShooterRig.Pulse(XRNode.RightHand, 0.4f, 0.1f);
+    }
+}

@@ -1,0 +1,242 @@
+using UnityEngine;
+using UnityEngine.XR;
+using Unity.XR.CoreUtils;
+
+/// <summary>
+/// XR Origin with free locomotion, snap turning and haptics.
+/// Camera/controller poses are driven directly from XR InputDevices, so the rig
+/// works both on-device and in the editor (where no HMD exists -> fixed eye height).
+/// Left stick = move relative to head direction; right stick = 30 degree snap turn.
+/// </summary>
+public class ShooterRig : MonoBehaviour
+{
+    public Camera Camera { get; private set; }
+    public Transform LeftController { get; private set; }
+    public Transform RightController { get; private set; }
+    public CharacterController Body { get; private set; }
+
+    public float moveSpeed = 2.5f;
+    public float snapAngle = 30f;
+    public float eyeHeight = 1.6f;
+
+    [Header("Controller Model")]
+    [Tooltip("模型缩放。手柄模型原始尺寸约 5x11x8cm，通常保持 1")]
+    public float controllerModelScale = 1f;
+    [Tooltip("模型相对手柄坐标系的旋转。控制器 -Z 为指向方向；(0,0,0) 时摇杆面朝上")]
+    public Vector3 controllerModelRotation = Vector3.zero;
+    [Tooltip("模型相对手柄坐标系的位置微调")]
+    public Vector3 controllerModelOffset = Vector3.zero;
+    [Tooltip("关掉手柄模型可省一点填充率")]
+    public bool hideControllerModel = false;
+
+    bool _turnLatch;
+    Transform _camT;
+    Transform _offset;
+
+    public static ShooterRig Create(Vector3 spawn)
+    {
+        var root = new GameObject("XR Origin");
+        root.transform.position = spawn;
+        var rig = root.AddComponent<ShooterRig>();
+        rig.Build();
+        return rig;
+    }
+
+    void Build()
+    {
+        // Camera Offset carries the standing eye height. XROrigin may also set it
+        // (1.6m in Device mode, 0 in Floor mode); both cases keep eyes above ground.
+        var offset = new GameObject("Camera Offset");
+        offset.transform.SetParent(transform, false);
+        offset.transform.localPosition = new Vector3(0f, eyeHeight, 0f);
+        _offset = offset.transform;
+
+        var camGo = new GameObject("Main Camera");
+        camGo.tag = "MainCamera";
+        camGo.transform.SetParent(_offset, false);
+        _camT = camGo.transform;
+        Camera = camGo.AddComponent<Camera>();
+        Camera.clearFlags = CameraClearFlags.Skybox;
+        Camera.nearClipPlane = 0.03f;
+        Camera.farClipPlane = 240f;
+        Camera.fieldOfView = 70f;
+        camGo.AddComponent<AudioListener>();
+
+        var origin = gameObject.AddComponent<XROrigin>();
+        origin.Camera = Camera;
+        origin.CameraFloorOffsetObject = offset;
+        origin.RequestedTrackingOriginMode = XROrigin.TrackingOriginMode.Device;
+        origin.CameraYOffset = eyeHeight;
+
+        Body = gameObject.AddComponent<CharacterController>();
+        Body.height = 1.8f;
+        Body.radius = 0.35f;
+        Body.center = new Vector3(0f, 0.9f, 0f);
+        Body.slopeLimit = 50f;
+        Body.stepOffset = 0.3f;
+
+        LeftController = CreateController("Left Controller", XRNode.LeftHand,
+            new Vector3(-0.26f, -0.38f, 0.34f), new Color(0.2f, 0.8f, 1f), "Hands/XRControllerLeft");
+        RightController = CreateController("Right Controller", XRNode.RightHand,
+            new Vector3(0.26f, -0.38f, 0.34f), new Color(1f, 0.45f, 0.2f), "Hands/XRControllerRight");
+    }
+
+    Transform CreateController(string name, XRNode node, Vector3 fallbackPos, Color color, string modelPath)
+    {
+        var go = new GameObject(name);
+        // Controllers live under the same offset as the camera (standard XR rig),
+        // so Device/Floor tracking-origin differences are handled in one place.
+        go.transform.SetParent(_offset, false);
+        go.transform.localPosition = fallbackPos;
+
+        var prefab = string.IsNullOrEmpty(modelPath) || hideControllerModel
+            ? null
+            : Resources.Load<GameObject>(modelPath);
+
+        if (prefab != null)
+        {
+            var model = Instantiate(prefab, go.transform);
+            model.name = "Model";
+            model.transform.localPosition = controllerModelOffset;
+            model.transform.localRotation = Quaternion.Euler(controllerModelRotation);
+            model.transform.localScale = Vector3.one * controllerModelScale;
+
+            // 模型只做视觉，碰撞与阴影都关掉省开销。
+            foreach (var col in model.GetComponentsInChildren<Collider>())
+                Destroy(col);
+            foreach (var r in model.GetComponentsInChildren<Renderer>())
+            {
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                r.receiveShadows = false;
+            }
+            ApplyControllerMaterials(model);
+        }
+        else
+        {
+            var visual = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            visual.name = "Controller Visual";
+            visual.transform.SetParent(go.transform, false);
+            visual.transform.localScale = Vector3.one * 0.05f;
+            var col = visual.GetComponent<Collider>();
+            if (col != null) Destroy(col);
+            var mat = new Material(Shader.Find("Standard"));
+            mat.color = color;
+            mat.EnableKeyword("_EMISSION");
+            mat.SetColor("_EmissionColor", color * 0.8f);
+            visual.GetComponent<Renderer>().sharedMaterial = mat;
+        }
+        return go.transform;
+    }
+
+    void Update()
+    {
+        var left = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
+        if (left.isValid && left.TryGetFeatureValue(CommonUsages.primary2DAxis, out Vector2 move))
+        {
+            if (move.sqrMagnitude > 0.04f)
+            {
+                Vector3 forward = Camera != null ? Camera.transform.forward : transform.forward;
+                forward.y = 0f;
+                forward.Normalize();
+                Vector3 right = Vector3.Cross(Vector3.up, forward);
+                Vector3 dir = forward * move.y + right * move.x;
+                if (dir.sqrMagnitude > 1f) dir.Normalize();
+                Body.Move(dir * (moveSpeed * Perks.MoveSpeedMul * Perks.LoadoutMoveMul * Time.deltaTime));
+            }
+        }
+
+        var rightHand = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+        if (rightHand.isValid && rightHand.TryGetFeatureValue(CommonUsages.primary2DAxis, out Vector2 turn))
+        {
+            if (Mathf.Abs(turn.x) > 0.7f && !_turnLatch)
+            {
+                transform.Rotate(0f, turn.x > 0f ? snapAngle : -snapAngle, 0f);
+                _turnLatch = true;
+            }
+            else if (Mathf.Abs(turn.x) < 0.3f)
+            {
+                _turnLatch = false;
+            }
+        }
+
+        // Keep the rig on the rolling terrain instead of walking through hills.
+        var p = transform.position;
+        float ground = ForestBuilder.TerrainHeight(p.x, p.z);
+        if (Mathf.Abs(p.y - ground) > 0.001f)
+        {
+            p.y = ground;
+            transform.position = p;
+        }
+    }
+
+    void LateUpdate()
+    {
+        ApplyPose(XRNode.Head, _camT, Vector3.zero);
+        ApplyPose(XRNode.LeftHand, LeftController, new Vector3(-0.26f, -0.38f, 0.34f));
+        ApplyPose(XRNode.RightHand, RightController, new Vector3(0.26f, -0.38f, 0.34f));
+    }
+
+    void ApplyPose(XRNode node, Transform t, Vector3 fallback)
+    {
+        if (t == null) return;
+        var dev = InputDevices.GetDeviceAtXRNode(node);
+        if (dev.isValid)
+        {
+            if (dev.TryGetFeatureValue(CommonUsages.devicePosition, out Vector3 pos))
+                t.localPosition = pos;
+            if (dev.TryGetFeatureValue(CommonUsages.deviceRotation, out Quaternion rot))
+                t.localRotation = rot;
+        }
+        else
+        {
+            // No HMD (editor preview): hold a sensible standing pose.
+            t.localPosition = fallback;
+            t.localRotation = Quaternion.identity;
+        }
+    }
+
+    public static void Pulse(XRNode node, float amplitude, float duration)
+    {
+        var device = InputDevices.GetDeviceAtXRNode(node);
+        if (device.isValid)
+            device.SendHapticImpulse(0u, amplitude, duration);
+    }
+
+    /// <summary>
+    /// FBX 没带材质进来，按部件名配一套深色手柄外观，避免默认白模。
+    /// 所有实例共享这三个材质，不额外增加材质变体。
+    /// </summary>
+    static void ApplyControllerMaterials(GameObject model)
+    {
+        if (s_shellMat == null)
+        {
+            s_shellMat = MakeMat(new Color(0.13f, 0.14f, 0.16f), 0.30f, 0.45f);
+            s_buttonMat = MakeMat(new Color(0.58f, 0.60f, 0.64f), 0.15f, 0.62f);
+            s_stickMat = MakeMat(new Color(0.055f, 0.055f, 0.065f), 0f, 0.78f);
+        }
+
+        foreach (var r in model.GetComponentsInChildren<Renderer>())
+        {
+            var n = r.gameObject.name;
+            if (n.StartsWith("Button") || n == "Trigger" || n == "Bumper")
+                r.sharedMaterial = s_buttonMat;
+            else if (n.StartsWith("ThumbStick"))
+                r.sharedMaterial = s_stickMat;
+            else
+                r.sharedMaterial = s_shellMat;
+        }
+    }
+
+    static Material MakeMat(Color c, float metallic, float gloss)
+    {
+        var m = new Material(Shader.Find("Standard"));
+        m.color = c;
+        m.SetFloat("_Metallic", metallic);
+        m.SetFloat("_Glossiness", gloss);
+        return m;
+    }
+
+    static Material s_shellMat;
+    static Material s_buttonMat;
+    static Material s_stickMat;
+}

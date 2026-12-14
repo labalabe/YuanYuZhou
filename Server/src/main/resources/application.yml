@@ -1,0 +1,27 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: zombie-server
+  datasource:
+    url: jdbc:mysql://127.0.0.1:3306/zombie_forest?useSSL=false&serverTimezone=Asia/Shanghai&characterEncoding=UTF-8&allowPublicKeyRetrieval=true
+    username: zombie_app
+    password: ${DB_PASSWORD:CHANGE_ME}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 3
+      minimum-idle: 1
+      connection-timeout: 5000
+  jackson:
+    default-property-inclusion: non_null
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:zombie-forest-vr-dev-secret-key-do-not-use-in-prod-2026}
+    ttl-hours: 168
+
+logging:
+  level:
+    root: INFO
+    com.picodev.zombie: DEBUG

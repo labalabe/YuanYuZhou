@@ -1,0 +1,112 @@
+package com.picodev.zombie.run;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.picodev.zombie.common.ApiException;
+import com.picodev.zombie.run.RunDtos.FinishReq;
+import com.picodev.zombie.run.RunDtos.FinishResp;
+import com.picodev.zombie.run.RunDtos.LayerConfig;
+import com.picodev.zombie.run.RunDtos.StartResp;
+import com.picodev.zombie.run.RunDao.RunRow;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.List;
+
+@Service
+public class RunService {
+
+    /** 难度曲线。放在服务端，客户端只能照单执行。 */
+    private static final List<LayerConfig> LAYERS = List.of(
+            new LayerConfig(1, 12, 0.55, 60, 0),
+            new LayerConfig(2, 16, 0.75, 90, 0),
+            new LayerConfig(3, 8, 0.95, 200, 800)
+    );
+
+    private static final int TIME_BUDGET_SECONDS = 600;
+
+    private final RunDao runDao;
+    private final ObjectMapper objectMapper;
+    private final SecureRandom random = new SecureRandom();
+
+    public RunService(RunDao runDao, ObjectMapper objectMapper) {
+        this.runDao = runDao;
+        this.objectMapper = objectMapper;
+    }
+
+    @Transactional
+    public StartResp start(long playerId) {
+        // seed 落库为 BIGINT UNSIGNED，必须保证非负；& Long.MAX_VALUE 保留 63 位随机性
+        long seed = random.nextLong() & Long.MAX_VALUE;
+        long runId = runDao.insertStart(playerId, seed);
+        return new StartResp(runId, seed, LAYERS);
+    }
+
+    @Transactional
+    public FinishResp finish(long playerId, FinishReq req) {
+        RunRow run = runDao.findById(req.runId())
+                .orElseThrow(() -> ApiException.notFound("对局不存在"));
+
+        if (run.playerId() != playerId) {
+            throw ApiException.forbidden("无权结算他人对局");
+        }
+        if (run.isFinished()) {
+            throw ApiException.conflict("该局已结算");
+        }
+        if (req.kills() > req.durationS() * 5 + 20) {
+            throw ApiException.badRequest("数据异常：击杀数与时长不匹配");
+        }
+
+        int score = computeScore(req.kills(), req.depth(), req.durationS(), req.remainingHp());
+
+        runDao.finish(req.runId(), req.depth(), req.kills(), req.durationS(), score);
+        runDao.insertBuild(req.runId(),
+                writePerks(req.perkIds()),
+                req.weaponPath() == null ? "both" : req.weaponPath());
+
+        int totalKills = runDao.totalKills(playerId);
+        List<String> newUnlocks = evaluateUnlocks(playerId, totalKills, req.depth());
+
+        return new FinishResp(score, runDao.bestScore(playerId), runDao.totalRuns(playerId), newUnlocks);
+    }
+
+    /**
+     * 计分全部在服务端完成，客户端上报的 score 一律忽略。
+     */
+    int computeScore(int kills, int depth, int durationS, int remainingHp) {
+        int timeBonus = Math.max(0, (TIME_BUDGET_SECONDS - durationS) * 2);
+        return kills * 100 + depth * 500 + remainingHp * 10 + timeBonus;
+    }
+
+    private List<String> evaluateUnlocks(long playerId, int totalKills, int depth) {
+        List<String> owned = runDao.unlockedKeys(playerId);
+        List<String> candidates = new ArrayList<>();
+        if (totalKills >= 60) {
+            candidates.add("chain");
+        }
+        if (totalKills >= 150) {
+            candidates.add("crit");
+        }
+        if (totalKills >= 300) {
+            candidates.add("lifesteal");
+        }
+        if (depth >= 4) {
+            candidates.add("iron_skin");
+        }
+        List<String> fresh = candidates.stream()
+                .filter(k -> !owned.contains(k))
+                .toList();
+        fresh.forEach(k -> runDao.addUnlock(playerId, k));
+        return fresh;
+    }
+
+    private String writePerks(List<String> perkIds) {
+        try {
+            return objectMapper.writeValueAsString(perkIds == null ? List.of() : perkIds);
+        } catch (JsonProcessingException e) {
+            throw ApiException.badRequest("词条数据格式错误");
+        }
+    }
+}

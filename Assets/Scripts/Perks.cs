@@ -1,0 +1,288 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+/// <summary>强化卡池。普通=数值，稀有=机制，史诗=武器进化。</summary>
+public enum PerkId
+{
+    // --- 普通：通用 ---
+    Lifesteal, IronSkin, Dodge, Regen, Swift, Crit,
+    // --- 普通：枪系 ---
+    Pierce, DoubleShot, MagSize, FastReload,
+    // --- 普通：刀系 ---
+    SwordEnchant, SwiftStrike, BladeReach,
+    // --- 稀有：通用 ---
+    Berserk, Thorns, Chain,
+    // --- 稀有：枪系 ---
+    AmmoRegen,
+    // --- 稀有：刀系 ---
+    SwordWave,
+    // --- 史诗：武器进化（同一把武器只能选一条线）---
+    GunOvercharge, GunPlasma,
+    SwordEnergy, SwordRift,
+}
+
+public enum Rarity { Common, Rare, Epic }
+
+/// <summary>卡牌归属的武器体系。Shared 两边都能拿。</summary>
+public enum PerkPool { Shared, Gun, Sword }
+
+/// <summary>
+/// 词条数据与聚合属性。静态类，因为它只是本局的状态，不需要挂在场景对象上。
+/// 卡池按武器分池：只持刀时不会出现枪卡，反之亦然。
+/// </summary>
+public static class Perks
+{
+    public struct Def
+    {
+        public PerkId Id;
+        public string Name;
+        public string Desc;
+        public Rarity Rarity;
+        public PerkPool Pool;
+
+        public Def(PerkId id, string name, string desc, Rarity rarity, PerkPool pool)
+        {
+            Id = id;
+            Name = name;
+            Desc = desc;
+            Rarity = rarity;
+            Pool = pool;
+        }
+    }
+
+    public static readonly Def[] All =
+    {
+        // 普通 · 通用
+        new Def(PerkId.Lifesteal,    "吸血",   "每次击杀回 4 血",   Rarity.Common, PerkPool.Shared),
+        new Def(PerkId.IronSkin,     "铁皮",   "生命上限 +25",      Rarity.Common, PerkPool.Shared),
+        new Def(PerkId.Dodge,        "闪避",   "20% 概率完全免伤",  Rarity.Common, PerkPool.Shared),
+        new Def(PerkId.Regen,        "再生",   "进营地回 20 血",    Rarity.Common, PerkPool.Shared),
+        new Def(PerkId.Swift,        "疾行",   "移速 +15%",        Rarity.Common, PerkPool.Shared),
+        new Def(PerkId.Crit,         "暴击",   "15% 概率双倍伤害",  Rarity.Common, PerkPool.Shared),
+
+        // 普通 · 枪系
+        new Def(PerkId.Pierce,       "穿甲",   "子弹伤害 +25%",     Rarity.Common, PerkPool.Gun),
+        new Def(PerkId.DoubleShot,   "双发",   "每次射击多 1 弹丸", Rarity.Common, PerkPool.Gun),
+        new Def(PerkId.MagSize,      "扩容",   "弹匣 +15 发",       Rarity.Common, PerkPool.Gun),
+        new Def(PerkId.FastReload,   "快换",   "换弹时间 -40%",     Rarity.Common, PerkPool.Gun),
+
+        // 普通 · 刀系
+        new Def(PerkId.SwordEnchant, "附魔",   "刀伤 +40%",        Rarity.Common, PerkPool.Sword),
+        new Def(PerkId.SwiftStrike,  "疾斩",   "挥砍速度 +22%",     Rarity.Common, PerkPool.Sword),
+        new Def(PerkId.BladeReach,   "刃域",   "挥砍范围 +18%",     Rarity.Common, PerkPool.Sword),
+
+        // 稀有 · 通用
+        new Def(PerkId.Berserk,      "狂怒",   "血越少 伤害越高",   Rarity.Rare,   PerkPool.Shared),
+        new Def(PerkId.Thorns,       "荆棘",   "被咬时反弹 15 点",  Rarity.Rare,   PerkPool.Shared),
+        new Def(PerkId.Chain,        "连锁",   "击杀时向周围放电",  Rarity.Rare,   PerkPool.Shared),
+
+        // 稀有 · 枪系
+        new Def(PerkId.AmmoRegen,    "弹药再生", "每秒自动回 1 发",  Rarity.Rare,   PerkPool.Gun),
+
+        // 稀有 · 刀系
+        new Def(PerkId.SwordWave,    "剑气",   "挥刀射出飞行剑气",  Rarity.Rare,   PerkPool.Sword),
+
+        // 史诗 · 枪系进化（二选一）
+        new Def(PerkId.GunOvercharge, "过载核心", "射速+30% 伤害+25%", Rarity.Epic, PerkPool.Gun),
+        new Def(PerkId.GunPlasma,     "等离子炮", "命中引发范围爆炸",  Rarity.Epic, PerkPool.Gun),
+
+        // 史诗 · 刀系进化（二选一）
+        new Def(PerkId.SwordEnergy,   "能量刃",   "更长更痛 金色刀光", Rarity.Epic, PerkPool.Sword),
+        new Def(PerkId.SwordRift,     "裂空刃",   "挥砍自带剑气",     Rarity.Epic, PerkPool.Sword),
+    };
+
+    static readonly Dictionary<PerkId, int> Owned = new Dictionary<PerkId, int>();
+
+    // ---- 开局武器配置带来的基础倍率（由 GameManager 设置）----
+    public static float LoadoutSwordMul = 1f;
+    public static float LoadoutGunMagMul = 1f;
+    public static float LoadoutGunRateMul = 1f;
+    public static float LoadoutMoveMul = 1f;
+
+    public static void Reset()
+    {
+        Owned.Clear();
+        LoadoutSwordMul = 1f;
+        LoadoutGunMagMul = 1f;
+        LoadoutGunRateMul = 1f;
+        LoadoutMoveMul = 1f;
+        PlayerHpRatio = 1f;
+    }
+
+    public static void Add(PerkId id)
+    {
+        Owned.TryGetValue(id, out int n);
+        Owned[id] = n + 1;
+    }
+
+    public static int Count(PerkId id)
+    {
+        return Owned.TryGetValue(id, out int n) ? n : 0;
+    }
+
+    public static bool Has(PerkId id)
+    {
+        return Count(id) > 0;
+    }
+
+    public static IEnumerable<PerkId> Acquired { get { return Owned.Keys; } }
+
+    /// <summary>本局已获得的词条总层数（HUD 显示用）。</summary>
+    public static int TotalOwned
+    {
+        get
+        {
+            int n = 0;
+            foreach (var v in Owned.Values) n += v;
+            return n;
+        }
+    }
+
+    // ---- 武器进化状态 ----
+    public static bool IsOvercharge { get { return Has(PerkId.GunOvercharge); } }
+    public static bool IsPlasma { get { return Has(PerkId.GunPlasma); } }
+    public static bool IsEnergyBlade { get { return Has(PerkId.SwordEnergy); } }
+    public static bool IsRiftBlade { get { return Has(PerkId.SwordRift); } }
+    public static bool HasGunEvo { get { return IsOvercharge || IsPlasma; } }
+    public static bool HasSwordEvo { get { return IsEnergyBlade || IsRiftBlade; } }
+
+    // ---- 聚合属性：武器、玩家、结算都从这里读 ----
+
+    public static float BulletDamageMul { get { return 1f + 0.25f * Count(PerkId.Pierce); } }
+    public static float SwordDamageMul { get { return 1f + 0.40f * Count(PerkId.SwordEnchant); } }
+    public static float ReloadMul { get { return Mathf.Pow(0.6f, Count(PerkId.FastReload)); } }
+    public static float MoveSpeedMul { get { return 1f + 0.15f * Count(PerkId.Swift); } }
+    public static float CritChance { get { return 0.15f * Count(PerkId.Crit); } }
+    public static float DodgeChance { get { return 0.20f * Count(PerkId.Dodge); } }
+    public static int MagazineBonus { get { return 15 * Count(PerkId.MagSize); } }
+    public static int LifestealPerKill { get { return 4 * Count(PerkId.Lifesteal); } }
+    public static int RegenPerFloor { get { return 20 * Count(PerkId.Regen); } }
+    public static int ExtraShots { get { return Count(PerkId.DoubleShot); } }
+    public static float BonusMaxHealth { get { return 25f * Count(PerkId.IronSkin); } }
+    public static int ThornsDamage { get { return 15 * Count(PerkId.Thorns); } }
+
+    // 刀系数值
+    /// <summary>挥砍冷却倍率：疾斩每层 ×0.78。</summary>
+    public static float SwingCooldownMul { get { return Mathf.Pow(0.78f, Count(PerkId.SwiftStrike)); } }
+    /// <summary>刃域带来的挥砍范围倍率。</summary>
+    public static float BladeReachMul { get { return 1f + 0.18f * Count(PerkId.BladeReach); } }
+    /// <summary>能量刃：刀身更长、伤害更高。</summary>
+    public static float SwordEvoDamageMul { get { return IsEnergyBlade ? 1.40f : (IsRiftBlade ? 1.12f : 1f); } }
+    public static float SwordEvoReachMul { get { return IsEnergyBlade ? 1.25f : 1f; } }
+    /// <summary>裂空刃：挥砍自带剑气，且剑气更强。</summary>
+    public static bool WaveAlways { get { return Has(PerkId.SwordWave) || IsRiftBlade; } }
+    public static float WaveDamageMul { get { return IsRiftBlade ? 1.40f : 1f; } }
+
+    // 枪系数值
+    /// <summary>过载核心：射速更快、伤害更高。</summary>
+    public static float GunFireRateMul { get { return IsOvercharge ? 0.77f : 1f; } }
+    public static float GunEvoDamageMul { get { return IsOvercharge ? 1.25f : (IsPlasma ? 1.10f : 1f); } }
+    /// <summary>等离子炮：命中点范围爆炸。</summary>
+    public static float PlasmaRadius { get { return IsPlasma ? 1.8f : 0f; } }
+    public static float PlasmaDamageFrac { get { return 0.55f; } }
+
+    /// <summary>
+    /// 玩家当前血量比例，由 ZombieGameManager 每帧写入。
+    /// 放在这里是为了让武器不必持有 GameManager 引用就能算狂怒。
+    /// </summary>
+    public static float PlayerHpRatio = 1f;
+
+    /// <summary>连锁：击杀时向周围单位放电。</summary>
+    public static float ChainDamage { get { return 22f * Count(PerkId.Chain); } }
+    public static float ChainRadius { get { return 3.2f + 0.6f * Mathf.Max(0, Count(PerkId.Chain) - 1); } }
+
+    /// <summary>狂怒：血量越低伤害越高，满血 1.0，残血最高 1.6。</summary>
+    public static float BerserkMul(float hpRatio)
+    {
+        int n = Count(PerkId.Berserk);
+        if (n <= 0) return 1f;
+        return 1f + Mathf.Clamp01(1f - hpRatio) * 0.6f * n;
+    }
+
+    /// <summary>用当前血量的重载版本，武器直接调这个。</summary>
+    public static float BerserkMul()
+    {
+        return BerserkMul(PlayerHpRatio);
+    }
+
+    // ---- 抽取 ----
+
+    /// <summary>史诗进化卡：同一把武器只能走一条线，拿过就不再出现。</summary>
+    static bool IsExclusive(PerkId id)
+    {
+        switch (id)
+        {
+            case PerkId.GunOvercharge:
+            case PerkId.GunPlasma:
+                return HasGunEvo;
+            case PerkId.SwordEnergy:
+            case PerkId.SwordRift:
+                return HasSwordEvo;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// 按稀有度加权抽 3 个候选：普通 70 / 稀有 25 / 史诗 5。
+    /// 先定档位再档内取卡，否则普通卡数量多会把史诗概率稀释掉。
+    /// 第一格保底普通，避免三选一全废。
+    /// </summary>
+    public static List<Def> RollChoices(int n, bool hasSword = true, bool hasGun = true)
+    {
+        var pool = new List<Def>();
+        foreach (var d in All)
+        {
+            // 只出现当前武器体系的卡
+            if (d.Pool == PerkPool.Gun && !hasGun) continue;
+            if (d.Pool == PerkPool.Sword && !hasSword) continue;
+            if (IsExclusive(d.Id)) continue;
+            pool.Add(d);
+        }
+
+        var picked = new List<Def>();
+        var commons = pool.FindAll(d => d.Rarity == Rarity.Common);
+        if (commons.Count > 0)
+        {
+            var c = commons[Random.Range(0, commons.Count)];
+            picked.Add(c);
+            pool.Remove(c);
+        }
+
+        while (picked.Count < n && pool.Count > 0)
+        {
+            bool hasC = pool.Exists(d => d.Rarity == Rarity.Common);
+            bool hasR = pool.Exists(d => d.Rarity == Rarity.Rare);
+            bool hasE = pool.Exists(d => d.Rarity == Rarity.Epic);
+
+            float wc = hasC ? 70f : 0f;
+            float wr = hasR ? 25f : 0f;
+            float we = hasE ? 5f : 0f;
+            float r = Random.value * (wc + wr + we);
+
+            Rarity want = r < we ? Rarity.Epic
+                        : r < we + wr ? Rarity.Rare
+                        : Rarity.Common;
+
+            var tier = pool.FindAll(d => d.Rarity == want);
+            if (tier.Count == 0) tier = pool;      // 该档已抽空，退回全池
+            var pick = tier[Random.Range(0, tier.Count)];
+            picked.Add(pick);
+            pool.Remove(pick);
+        }
+        return picked;
+    }
+
+    /// <summary>进化卡的强调色：枪系青、刀系金，和普通/稀有拉开层次。</summary>
+    public static Color RarityColor(Rarity r)
+    {
+        switch (r)
+        {
+            case Rarity.Rare: return new Color(0.35f, 0.72f, 1f);
+            case Rarity.Epic: return new Color(1f, 0.78f, 0.35f);
+            // 普通档用冷灰蓝而不是红色：三张全是普通卡时，红色会让整屏看起来
+            // 像"三个危险警告"，看不出稀有度阶梯。
+            default: return new Color(0.55f, 0.63f, 0.74f);
+        }
+    }
+}

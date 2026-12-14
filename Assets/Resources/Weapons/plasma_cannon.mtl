@@ -1,0 +1,9 @@
+newmtl cannon
+Kd 1 1 1
+Ka 0 0 0
+Ks 0 0 0
+Ns 20
+illum 1
+map_Kd cannon_albedo.png
+map_Bump cannon_normal.png
+map_Ke cannon_emissive.png

@@ -1,0 +1,81 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+/// <summary>
+/// 剑气：挥砍时发射的飞行伤害体。直线前进，碰到僵尸结算伤害后继续飞行（可穿透）。
+/// 用 OverlapSphere 逐帧检测而不是物理触发器，避免给僵尸加额外 Collider。
+/// </summary>
+public class SwordWave : MonoBehaviour
+{
+    public float speed = 17f;
+    public float damage = 50f;
+    public float life = 1.1f;
+    public float radius = 0.42f;
+
+    Transform _owner;
+    float _age;
+    readonly HashSet<Zombie> _hit = new HashSet<Zombie>();
+
+    public static SwordWave Create(Vector3 pos, Vector3 dir, float damage, Transform owner)
+    {
+        var go = new GameObject("SwordWave");
+        go.transform.position = pos;
+        go.transform.rotation = Quaternion.LookRotation(dir);
+
+        // 剑形光刃：中间厚、两头薄的扁片
+        var blade = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        blade.name = "Blade";
+        blade.transform.SetParent(go.transform, false);
+        blade.transform.localScale = new Vector3(0.55f, 0.075f, 0.018f);
+        var col = blade.GetComponent<Collider>();
+        if (col != null) Destroy(col);
+
+        var mat = new Material(Shader.Find("Standard"));
+        mat.color = new Color(0.6f, 0.95f, 1f);
+        mat.EnableKeyword("_EMISSION");
+        mat.SetColor("_EmissionColor", new Color(0.35f, 0.9f, 1f) * 1.6f);
+        blade.GetComponent<Renderer>().sharedMaterial = mat;
+
+        var trail = blade.AddComponent<TrailRenderer>();
+        trail.time = 0.18f;
+        trail.startWidth = 0.10f;
+        trail.endWidth = 0.005f;
+        trail.material = new Material(Shader.Find("Sprites/Default"));
+        trail.startColor = new Color(0.6f, 0.95f, 1f, 0.85f);
+        trail.endColor = new Color(0.3f, 0.8f, 1f, 0f);
+
+        var w = go.AddComponent<SwordWave>();
+        w.damage = damage;
+        w._owner = owner;
+        return w;
+    }
+
+    void Update()
+    {
+        float dt = Time.deltaTime;
+        _age += dt;
+        if (_age > life)
+        {
+            Destroy(gameObject);
+            return;
+        }
+
+        transform.position += transform.forward * (speed * dt);
+        // 光刃自转，视觉上更像"飞行剑气"
+        transform.Rotate(0f, 0f, 720f * dt, Space.Self);
+
+        var hits = Physics.OverlapSphere(transform.position, radius);
+        for (int i = 0; i < hits.Length; i++)
+        {
+            var col = hits[i];
+            if (col == null) continue;
+            if (_owner != null && col.transform.root == _owner) continue;
+
+            var z = col.GetComponentInParent<Zombie>();
+            if (z == null || z.IsDead || _hit.Contains(z)) continue;
+
+            _hit.Add(z);
+            z.TakeDamage(damage, false, transform.position);
+        }
+    }
+}

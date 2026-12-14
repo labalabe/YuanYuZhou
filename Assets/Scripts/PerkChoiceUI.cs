@@ -1,0 +1,371 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+/// <summary>
+/// 营地/开局选择：三张悬浮卡牌。
+/// 支持两种输入——VR 里伸手抓（手距 &lt; 阈值），编辑器/键鼠下鼠标点击。
+/// 卡面：深色底 + 按稀有度着色的发光边框 + 顶部图标 + 名称 + 描述。
+/// </summary>
+public class PerkChoiceUI : MonoBehaviour
+{
+    /// <summary>一个可选卡片。Key 由调用方解析（"perk:xxx" / "loadout:xxx"）。</summary>
+    public struct Option
+    {
+        public string Key;
+        public string Name;
+        public string Desc;
+        public Color Accent;
+    }
+
+    public Transform Head;
+    public Transform LeftHand;
+    public Transform RightHand;
+    public Action<string> OnOptionPicked;
+
+    const float CardW = 0.30f;
+    const float CardH = 0.42f;
+    const float CardGap = 0.07f;
+    const float Distance = 1.10f;
+    const float PickRadius = 0.16f;
+    const float HoverRadius = 0.26f;
+    const float MaxSelectionTime = 45f;
+
+    readonly List<GameObject> _cards = new List<GameObject>();
+    readonly List<BoxCollider> _colliders = new List<BoxCollider>();
+    readonly List<Material> _frameMats = new List<Material>();
+    readonly List<string> _keys = new List<string>();
+    readonly List<Color> _baseColors = new List<Color>();
+
+    bool _active;
+    float _pickTimer = -1f;
+    int _pickedIndex = -1;
+    int _hoverIndex = -1;
+    float _elapsed;
+
+    public bool IsActive { get { return _active; } }
+
+    // ---- 对外入口 ----
+
+    /// <summary>展示词条候选（自动附带稀有度配色）。</summary>
+    public void ShowPerks(List<Perks.Def> defs)
+    {
+        var opts = new List<Option>();
+        foreach (var d in defs)
+        {
+            string tag = d.Rarity == Rarity.Epic ? "[史诗] "
+                       : d.Rarity == Rarity.Rare ? "[稀有] " : "";
+            opts.Add(new Option
+            {
+                Key = "perk:" + d.Id,
+                Name = d.Name,
+                Desc = tag + d.Desc,
+                Accent = Perks.RarityColor(d.Rarity),
+            });
+        }
+        ShowOptions(opts);
+    }
+
+    public void ShowOptions(List<Option> options)
+    {
+        Clear();
+        _active = true;
+        _elapsed = 0f;
+
+        Vector3 headPos = Head != null ? Head.position : transform.position;
+        Vector3 fwd = Head != null ? Head.forward : Vector3.forward;
+        fwd.y = 0f;
+        if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.forward;
+        fwd.Normalize();
+
+        int n = options.Count;
+        for (int i = 0; i < n; i++)
+        {
+            float offset = (i - (n - 1) * 0.5f) * (CardW + CardGap);
+            Vector3 pos = headPos + fwd * Distance + Quaternion.AngleAxis(90f, Vector3.up) * fwd * offset;
+            pos.y = headPos.y - 0.08f;
+
+            _cards.Add(BuildCard(options[i], pos, headPos));
+            _keys.Add(options[i].Key);
+            _baseColors.Add(options[i].Accent);
+        }
+    }
+
+    // ---- 构建 ----
+
+    /// <summary>
+    /// 统一销毁入口：编辑模式下 Destroy 不被允许（会报 "Destroy may not be called
+    /// from edit mode"），而卡牌预览工具正是以编辑模式调用的，所以这里按场景分流。
+    /// </summary>
+    static void Kill(UnityEngine.Object o)
+    {
+        if (o == null) return;
+        if (Application.isPlaying) Destroy(o);
+        else DestroyImmediate(o);
+    }
+
+    GameObject BuildCard(Option opt, Vector3 pos, Vector3 headPos)
+    {
+        var root = new GameObject("Card_" + opt.Key);
+        root.transform.SetParent(transform, false);
+        root.transform.position = pos;
+        // 卡面 +Z 背离玩家，正面朝向玩家
+        root.transform.rotation = Quaternion.LookRotation(pos - headPos);
+
+        // 发光边框
+        var frame = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        frame.name = "Frame";
+        frame.transform.SetParent(root.transform, false);
+        frame.transform.localScale = new Vector3(CardW + 0.016f, CardH + 0.016f, 0.004f);
+        frame.transform.localPosition = new Vector3(0f, 0f, 0.006f);
+        Kill(frame.GetComponent<Collider>());
+        var frameMat = new Material(Shader.Find("Standard"));
+        frameMat.color = opt.Accent * 0.22f;
+        frameMat.EnableKeyword("_EMISSION");
+        frameMat.SetColor("_EmissionColor", opt.Accent * 0.9f);
+        frame.GetComponent<Renderer>().sharedMaterial = frameMat;
+        _frameMats.Add(frameMat);
+
+        // 卡面
+        var face = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        face.name = "Face";
+        face.transform.SetParent(root.transform, false);
+        face.transform.localScale = new Vector3(CardW, CardH, 0.004f);
+        Kill(face.GetComponent<Collider>());
+        var faceMat = new Material(Shader.Find("Standard"));
+        faceMat.color = new Color(0.055f, 0.05f, 0.085f);
+        face.GetComponent<Renderer>().sharedMaterial = faceMat;
+
+        // 顶部图标
+        var icon = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        icon.name = "Icon";
+        icon.transform.SetParent(root.transform, false);
+        icon.transform.localScale = new Vector3(0.078f, 0.078f, 0.004f);
+        icon.transform.localPosition = new Vector3(0f, 0.128f, -0.004f);
+        icon.transform.localRotation = Quaternion.Euler(0f, 0f, 45f);
+        Kill(icon.GetComponent<Collider>());
+        var iconMat = new Material(Shader.Find("Standard"));
+        iconMat.color = opt.Accent * 0.85f;
+        iconMat.EnableKeyword("_EMISSION");
+        iconMat.SetColor("_EmissionColor", opt.Accent * 1.15f);
+        icon.GetComponent<Renderer>().sharedMaterial = iconMat;
+
+        // 分隔条：用稀有度色，视觉上把"名称"和"效果"分开
+        var divider = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        divider.name = "Divider";
+        divider.transform.SetParent(root.transform, false);
+        divider.transform.localScale = new Vector3(0.19f, 0.0022f, 0.003f);
+        divider.transform.localPosition = new Vector3(0f, 0.004f, -0.003f);
+        Kill(divider.GetComponent<Collider>());
+        var divMat = new Material(Shader.Find("Standard"));
+        divMat.color = opt.Accent * 0.6f;
+        divMat.EnableKeyword("_EMISSION");
+        divMat.SetColor("_EmissionColor", opt.Accent * 0.7f);
+        divider.GetComponent<Renderer>().sharedMaterial = divMat;
+
+        // 字高 ≈ characterSize × fontSize / 15（实测反推）。卡宽 0.30m，
+        // 名称按最长的 11 字符算仍只占 ~0.17m，留足边距。
+        MakeText(root.transform, new Vector3(0f, 0.046f, -0.004f), opt.Name,
+            0.0059f, 64, Color.white, FontStyle.Bold, TextAnchor.MiddleCenter, 0f);
+        MakeText(root.transform, new Vector3(0f, -0.030f, -0.004f), opt.Desc,
+            0.0048f, 48, new Color(0.74f, 0.76f, 0.82f), FontStyle.Normal,
+            TextAnchor.UpperCenter, 13f);
+
+        // 交互碰撞体
+        var box = root.AddComponent<BoxCollider>();
+        box.size = new Vector3(CardW, CardH, 0.03f);
+        box.center = new Vector3(0f, 0f, 0.004f);
+        _colliders.Add(box);
+
+        return root;
+    }
+
+    static GameObject MakeText(Transform parent, Vector3 localPos, string text,
+                               float charSize, int fontSize, Color color, FontStyle style,
+                               TextAnchor anchor, float wrapEm)
+    {
+        var go = new GameObject("Text");
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = localPos;
+        // 卡面正面朝 -Z（朝玩家），TextMesh 的正面也在 -Z，
+        // 所以这里用 identity；再转 180° 会把字翻成镜像。
+        go.transform.localRotation = Quaternion.identity;
+        var tm = go.AddComponent<TextMesh>();
+        // 中文必须换字体：默认 Arial 没有中文字形，会显示成方块。
+        GameFont.Apply(tm);
+        tm.text = wrapEm > 0f ? Wrap(text, wrapEm) : text;
+        tm.fontSize = fontSize;
+        tm.characterSize = charSize;
+        tm.anchor = anchor;
+        tm.alignment = TextAlignment.Center;
+        tm.color = color;
+        tm.fontStyle = style;
+        return go;
+    }
+
+    /// <summary>
+    /// 按「字宽预算」折行。中文是全角（算 1），ASCII 算 0.55。
+    /// TextMesh 不会自动换行，长描述会直接溢出卡外。
+    /// </summary>
+    static string Wrap(string text, float maxEm)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        var sb = new System.Text.StringBuilder(text.Length + 8);
+        float w = 0f;
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (c == '\n') { sb.Append(c); w = 0f; continue; }
+            float cw = c >= 0x2E80 ? 1f : 0.55f;   // 0x2E80 起是 CJK 区
+            if (w > 0f && w + cw > maxEm)
+            {
+                sb.Append('\n');
+                w = 0f;
+                if (c == ' ') continue;            // 行首不留空格
+            }
+            sb.Append(c);
+            w += cw;
+        }
+        return sb.ToString();
+    }
+
+    // ---- 交互 ----
+
+    void Update()
+    {
+        if (!_active) return;
+        _elapsed += Time.deltaTime;
+
+        if (_pickTimer > 0f)
+        {
+            _pickTimer -= Time.deltaTime;
+            if (_pickedIndex >= 0 && _pickedIndex < _cards.Count)
+            {
+                float k = 1f - Mathf.Clamp01(_pickTimer / 0.30f);
+                _cards[_pickedIndex].transform.localScale = Vector3.one * (1f + k * 0.12f);
+            }
+            if (_pickTimer <= 0f) Finish();
+            return;
+        }
+
+        // 键鼠：悬停高亮 + 左键点选
+        if (TryMouse(out int mouseIndex, out bool mouseDown))
+        {
+            SetHover(mouseIndex);
+            if (mouseDown) { Pick(mouseIndex); return; }
+        }
+        else
+        {
+            // VR：手靠近高亮，碰到即抓
+            int best = -1;
+            float bestDist = float.MaxValue;
+            for (int i = 0; i < _cards.Count; i++)
+            {
+                float d = HandDistance(_cards[i].transform.position);
+                if (d < bestDist) { bestDist = d; best = i; }
+            }
+            SetHover(best >= 0 && bestDist < HoverRadius ? best : -1);
+            if (best >= 0 && bestDist < PickRadius) { Pick(best); return; }
+        }
+
+        if (_elapsed > MaxSelectionTime && _cards.Count > 0)
+            Pick(0);
+    }
+
+    bool TryMouse(out int index, out bool mouseDown)
+    {
+        index = -1;
+        mouseDown = false;
+
+        var cam = Camera.main;
+        if (cam == null || _colliders.Count == 0) return false;
+
+        var ray = cam.ScreenPointToRay(Input.mousePosition);
+        if (!Physics.Raycast(ray, out RaycastHit hit, 20f)) return false;
+
+        int idx = _colliders.IndexOf(hit.collider as BoxCollider);
+        if (idx < 0) return false;
+
+        index = idx;
+        mouseDown = Input.GetMouseButtonDown(0);
+        return true;
+    }
+
+    void SetHover(int index)
+    {
+        if (_hoverIndex == index) return;
+        _hoverIndex = index;
+
+        for (int i = 0; i < _frameMats.Count; i++)
+        {
+            bool on = i == index;
+            Color baseCol = i < _baseColors.Count ? _baseColors[i] : Color.cyan;
+            _frameMats[i].SetColor("_EmissionColor",
+                on ? new Color(1f, 0.85f, 0.40f) * 1.2f : baseCol * 0.9f);
+            if (i < _cards.Count && _cards[i] != null)
+                _cards[i].transform.localScale = Vector3.one * (on ? 1.06f : 1f);
+        }
+    }
+
+    void Pick(int index)
+    {
+        if (index < 0 || index >= _cards.Count) return;
+        _pickedIndex = index;
+        _pickTimer = 0.30f;
+        for (int i = 0; i < _cards.Count; i++)
+            if (i != index) _cards[i].SetActive(false);
+    }
+
+    float HandDistance(Vector3 p)
+    {
+        float d = float.MaxValue;
+        if (LeftHand != null) d = Mathf.Min(d, Vector3.Distance(LeftHand.position, p));
+        if (RightHand != null) d = Mathf.Min(d, Vector3.Distance(RightHand.position, p));
+        return d;
+    }
+
+    void Finish()
+    {
+        var key = _pickedIndex >= 0 && _pickedIndex < _keys.Count ? _keys[_pickedIndex] : "";
+        _active = false;
+        _pickTimer = -1f;
+        _hoverIndex = -1;
+        Clear();
+        if (OnOptionPicked != null) OnOptionPicked(key);
+    }
+
+    /// <summary>外部强制清理（例如死亡结算时还没选完）。</summary>
+    public void ClearNow()
+    {
+        _active = false;
+        _pickTimer = -1f;
+        _hoverIndex = -1;
+        Clear();
+    }
+
+    void Clear()
+    {
+        for (int i = 0; i < _cards.Count; i++)
+            Kill(_cards[i]);
+        for (int i = 0; i < _frameMats.Count; i++)
+            Kill(_frameMats[i]);
+
+        _cards.Clear();
+        _colliders.Clear();
+        _frameMats.Clear();
+        _keys.Clear();
+        _baseColors.Clear();
+        _pickedIndex = -1;
+    }
+
+    void OnDestroy()
+    {
+        // 卡牌都是本物体的子节点，会随父物体一起被销毁；这里只清引用，
+        // 避免在退出播放时对正在销毁的对象再调一次销毁。
+        _cards.Clear();
+        _colliders.Clear();
+        _frameMats.Clear();
+        _keys.Clear();
+        _baseColors.Clear();
+    }
+}

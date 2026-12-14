@@ -1,0 +1,442 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.XR;
+
+/// <summary>
+/// 单局主循环：选武器配置 → 营地选强化 → 逐层清怪 → 结算。
+/// </summary>
+public class ZombieGameManager : MonoBehaviour
+{
+    struct LayerDef
+    {
+        public string Name;
+        public int Zombies;
+        public float Speed;
+        public float Hp;
+
+        public LayerDef(string name, int zombies, float speed, float hp)
+        {
+            Name = name;
+            Zombies = zombies;
+            Speed = speed;
+            Hp = hp;
+        }
+    }
+
+    // 难度曲线。第三层数量少但血厚、速度快，当作精英层。
+    static readonly LayerDef[] Layers =
+    {
+        new LayerDef("第 1 层", 12, 0.55f, 60f),
+        new LayerDef("第 2 层", 16, 0.75f, 90f),
+        new LayerDef("第 3 层", 6, 0.90f, 220f),
+    };
+
+    enum Phase { Loadout, Camp, Combat, Settle }
+    enum Loadout { Dual, SwordOnly, GunOnly }
+
+    [Header("Run")]
+    public float baseMaxHealth = 100f;
+    public float nextFloorDelay = 2.2f;
+
+    [Header("Debug")]
+    [Tooltip("开启后不掉血，方便跑完整流程看每层配置")]
+    public bool debugInvincible = false;
+    [Tooltip("开启后在控制台打印每次选中的词条与本局汇总")]
+    public bool debugLogPerks = true;
+    [Tooltip("从指定层开始（0=第一层）")]
+    public int debugStartLayer = 0;
+
+    ShooterRig _rig;
+    ZombieSpawner _spawner;
+    RifleWeapon _rifle;
+    SwordWeapon _sword;
+    HitFeedback _feedback;
+    PerkChoiceUI _choiceUI;
+    TextMesh _hud;
+    TextMesh _banner;
+
+    Phase _phase;
+    Loadout _loadout = Loadout.Dual;
+    bool _hasSword = true;
+    bool _hasGun = true;
+    int _layer;
+    float _health;
+    float _maxHealth;
+    int _score;
+    int _kills;
+    float _runTime;
+    float _delay;
+    float _hpAlert;
+    bool _runActive;
+    bool _chaining;      // 连锁放电执行中，用来挡住递归
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    static void Bootstrap()
+    {
+        if (FindObjectOfType<ZombieGameManager>() == null)
+        {
+            var go = new GameObject("ZombieGameManager");
+            go.AddComponent<ZombieGameManager>();
+        }
+    }
+
+    void Start()
+    {
+        var oldCam = Camera.main;
+        if (oldCam != null) Destroy(oldCam.gameObject);
+
+        ForestBuilder.Build();
+        _rig = ShooterRig.Create(new Vector3(0f, ForestBuilder.TerrainHeight(0f, 0f), 0f));
+
+        _feedback = gameObject.AddComponent<HitFeedback>();
+        _feedback.MainCamera = _rig.Camera;
+
+        _spawner = gameObject.AddComponent<ZombieSpawner>();
+        _spawner.Game = this;
+        _spawner.Player = _rig.transform;
+
+        // 两把武器只创建一次，靠 SetActive 切换配置
+        _sword = _rig.LeftController.gameObject.AddComponent<SwordWeapon>();
+        _sword.Hand = _rig.LeftController;
+        _sword.PlayerRoot = _rig.transform;
+        _sword.Feedback = _feedback;
+
+        _rifle = _rig.RightController.gameObject.AddComponent<RifleWeapon>();
+        _rifle.Hand = _rig.RightController;
+        _rifle.AimCamera = _rig.Camera;
+        _rifle.Feedback = _feedback;
+        // Shots must ignore the rig's own CharacterController collider.
+        _rifle.PlayerRoot = _rig.transform;
+
+        _choiceUI = gameObject.AddComponent<PerkChoiceUI>();
+        _choiceUI.Head = _rig.Camera.transform;
+        _choiceUI.LeftHand = _rig.LeftController;
+        _choiceUI.RightHand = _rig.RightController;
+        _choiceUI.OnOptionPicked = OnChoicePicked;
+
+        BuildHud();
+        StartRun();
+    }
+
+    void BuildHud()
+    {
+        // 两块文字都缩小并挪到角落，屏幕正中留空给准星/战斗视野。
+        // 常驻状态放左上（左对齐向右下展开），提示/结算放右下（右对齐向左上展开）。
+        _hud = CreateText("HUD", new Vector3(-0.92f, 0.86f, 1.25f), 64, 0.015f,
+            Color.white, TextAnchor.UpperLeft);
+        _banner = CreateText("Banner", new Vector3(1.20f, -1.02f, 1.6f), 80, 0.019f,
+            new Color(1f, 0.85f, 0.3f), TextAnchor.LowerRight);
+    }
+
+    TextMesh CreateText(string name, Vector3 localPos, int fontSize, float charSize,
+                        Color color, TextAnchor anchor)
+    {
+        var go = new GameObject(name);
+        go.transform.SetParent(_rig.Camera.transform, false);
+        go.transform.localPosition = localPos;
+        // 相机朝 +Z，文字在相机前方；TextMesh 的正面本来就朝 -Z（朝着相机），
+        // 所以这里必须是 identity。转 180° 会把字变成镜像（之前一直是这样）。
+        go.transform.localRotation = Quaternion.identity;
+        var tm = go.AddComponent<TextMesh>();
+        GameFont.Apply(tm);            // 中文需要中文字体，否则显示成方块
+        tm.fontSize = fontSize;
+        tm.characterSize = charSize;
+        tm.anchor = anchor;
+        tm.alignment = anchor == TextAnchor.UpperLeft ? TextAlignment.Left
+                     : anchor == TextAnchor.LowerRight ? TextAlignment.Right
+                     : TextAlignment.Center;
+        tm.color = color;
+        return tm;
+    }
+
+    // ---------- Run 流程 ----------
+
+    void StartRun()
+    {
+        Perks.Reset();
+        _loadout = Loadout.Dual;
+        _hasSword = true;
+        _hasGun = true;
+        _layer = Mathf.Clamp(debugStartLayer, 0, Layers.Length - 1);
+        _score = 0;
+        _kills = 0;
+        _runTime = 0f;
+        _hpAlert = 0f;
+        _delay = 0f;
+        _runActive = true;
+        _maxHealth = baseMaxHealth;
+        _health = _maxHealth;
+
+        SetWeaponActive(_sword, true);
+        SetWeaponActive(_rifle, true);
+        BeginLoadout();
+    }
+
+    void BeginLoadout()
+    {
+        _phase = Phase.Loadout;
+        _banner.text = "选择开局配置";
+        _banner.color = new Color(0.8f, 0.85f, 1f);
+
+        var opts = new List<PerkChoiceUI.Option>
+        {
+            new PerkChoiceUI.Option
+            {
+                Key = "loadout:dual", Name = "双持", Desc = "刀枪兼备 均衡",
+                Accent = new Color(0.78f, 0.72f, 1f),
+            },
+            new PerkChoiceUI.Option
+            {
+                Key = "loadout:sword", Name = "只持刀", Desc = "刀伤+30% 移速+10%",
+                Accent = new Color(1f, 0.52f, 0.45f),
+            },
+            new PerkChoiceUI.Option
+            {
+                Key = "loadout:gun", Name = "只持枪", Desc = "弹匣+50% 射速+15%",
+                Accent = new Color(0.42f, 0.80f, 1f),
+            },
+        };
+        _choiceUI.ShowOptions(opts);
+    }
+
+    void OnChoicePicked(string key)
+    {
+        if (string.IsNullOrEmpty(key)) key = "loadout:dual";
+
+        if (key.StartsWith("loadout:"))
+        {
+            ApplyLoadout(key.Substring("loadout:".Length));
+            return;
+        }
+        if (key.StartsWith("perk:"))
+        {
+            if (System.Enum.TryParse(key.Substring("perk:".Length), out PerkId id))
+                OnPerkPicked(id);
+        }
+    }
+
+    void ApplyLoadout(string name)
+    {
+        switch (name)
+        {
+            case "sword":
+                _loadout = Loadout.SwordOnly;
+                Perks.LoadoutSwordMul = 1.3f;
+                Perks.LoadoutMoveMul = 1.1f;
+                break;
+            case "gun":
+                _loadout = Loadout.GunOnly;
+                Perks.LoadoutGunMagMul = 1.5f;
+                Perks.LoadoutGunRateMul = 0.87f;
+                break;
+            default:
+                _loadout = Loadout.Dual;
+                break;
+        }
+
+        _hasSword = _loadout != Loadout.GunOnly;
+        _hasGun = _loadout != Loadout.SwordOnly;
+        SetWeaponActive(_sword, _hasSword);
+        SetWeaponActive(_rifle, _hasGun);
+        if (_rifle != null && _hasGun) _rifle.ApplyPerks();
+
+        BeginCamp();
+    }
+
+    static void SetWeaponActive(MonoBehaviour weapon, bool on)
+    {
+        if (weapon == null) return;
+        if (weapon is SwordWeapon s) { s.SetVisible(on); return; }
+        if (weapon is RifleWeapon r) { r.SetVisible(on); return; }
+        weapon.enabled = on;
+    }
+
+    void BeginCamp()
+    {
+        _phase = Phase.Camp;
+
+        // 词条带来的生命上限变化
+        _maxHealth = baseMaxHealth + Perks.BonusMaxHealth;
+        _health = Mathf.Min(_health, _maxHealth);
+        // 再生词条：从第二层起，每次进营地回血
+        if (_layer > 0 && Perks.RegenPerFloor > 0)
+            _health = Mathf.Min(_health + Perks.RegenPerFloor, _maxHealth);
+
+        if (_rifle != null && _hasGun) _rifle.ApplyPerks();
+
+        _choiceUI.ShowPerks(Perks.RollChoices(3, _hasSword, _hasGun));
+        _banner.text = "营地\n选择一张";
+        _banner.color = new Color(0.55f, 0.95f, 1f);
+    }
+
+    void OnPerkPicked(PerkId id)
+    {
+        Perks.Add(id);
+
+        // 武器进化：不换武器，只把当前这把重建成进化外观
+        if ((id == PerkId.GunOvercharge || id == PerkId.GunPlasma) && _rifle != null && _hasGun)
+            _rifle.RebuildVisual();
+        if ((id == PerkId.SwordEnergy || id == PerkId.SwordRift) && _sword != null && _hasSword)
+            _sword.RebuildVisual();
+
+        if (debugLogPerks)
+        {
+            Debug.Log("[Perk] picked=" + id
+                    + "  total=" + Perks.TotalOwned
+                    + "  bulletMul=" + (Perks.BulletDamageMul * Perks.GunEvoDamageMul).ToString("F2")
+                    + "  swordMul=" + (Perks.SwordDamageMul * Perks.LoadoutSwordMul * Perks.SwordEvoDamageMul).ToString("F2")
+                    + "  mag=" + (_rifle != null ? _rifle.magazineSize : 0)
+                    + "  gunEvo=" + (Perks.IsOvercharge ? "overcharge" : Perks.IsPlasma ? "plasma" : "-")
+                    + "  bladeEvo=" + (Perks.IsEnergyBlade ? "energy" : Perks.IsRiftBlade ? "rift" : "-"));
+        }
+
+        if (_rifle != null && _hasGun) _rifle.ApplyPerks();
+        BeginLayer();
+    }
+
+    void BeginLayer()
+    {
+        _phase = Phase.Combat;
+        var L = Layers[_layer];
+        _spawner.StartWave(L.Zombies, L.Speed, L.Hp);
+        _banner.text = L.Name;
+        _banner.color = new Color(1f, 0.85f, 0.3f);
+        _delay = nextFloorDelay;
+    }
+
+    void Update()
+    {
+        // 狂怒词条读这里：血量比例每帧同步，武器不需要持有 GameManager 引用。
+        Perks.PlayerHpRatio = _maxHealth > 0f ? Mathf.Clamp01(_health / _maxHealth) : 1f;
+
+        if (_runActive)
+        {
+            _runTime += Time.deltaTime;
+
+            if (_phase == Phase.Combat && _spawner != null && _spawner.WaveFinished())
+            {
+                _delay -= Time.deltaTime;
+                if (_delay <= 0f)
+                {
+                    _layer++;
+                    if (_layer >= Layers.Length) EndRun(true);
+                    else BeginCamp();
+                }
+            }
+        }
+
+        UpdateHud();
+
+        if (_hpAlert > 0f) _hpAlert -= Time.deltaTime;
+        if (!_runActive && AnyButtonPressed())
+            StartRun();
+    }
+
+    static bool AnyButtonPressed()
+    {
+        var left = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
+        var right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+        return (left.isValid && left.TryGetFeatureValue(CommonUsages.primaryButton, out bool a) && a)
+            || (right.isValid && right.TryGetFeatureValue(CommonUsages.primaryButton, out bool b) && b);
+    }
+
+    void UpdateHud()
+    {
+        if (_hud != null)
+        {
+            string ammo = !_hasGun || _rifle == null ? "近战"
+                : (_rifle.IsReloading ? "换弹" : _rifle.Ammo + "/" + _rifle.magazineSize);
+            _hud.text = "生命 " + Mathf.Max(0, Mathf.CeilToInt(_health)) + "/" + Mathf.CeilToInt(_maxHealth)
+                      + "   第 " + Mathf.Min(_layer + 1, Layers.Length) + " 层/" + Layers.Length
+                      + "\n分数 " + _score + "   弹药 " + ammo
+                      + "\n词条 " + Perks.TotalOwned + "   " + TimeText();
+            // Weak damage cue: HP text fades from a soft red back to white.
+            _hud.color = Color.Lerp(Color.white, new Color(1f, 0.42f, 0.38f), Mathf.Clamp01(_hpAlert));
+        }
+        if (_banner != null && _runActive && _phase == Phase.Combat && _delay > 0f)
+        {
+            _banner.color = new Color(1f, 0.85f, 0.3f, Mathf.Clamp01(_delay));
+        }
+    }
+
+    string TimeText()
+    {
+        int s = Mathf.FloorToInt(_runTime);
+        return (s / 60).ToString("0") + ":" + (s % 60).ToString("00");
+    }
+
+    // ---------- 战斗回调 ----------
+
+    public void DamagePlayer(int amount, Zombie attacker = null)
+    {
+        if (!_runActive || _phase != Phase.Combat) return;
+        if (debugInvincible) return;
+
+        if (Perks.DodgeChance > 0f && Random.value < Perks.DodgeChance)
+        {
+            ShooterRig.Pulse(XRNode.LeftHand, 0.10f, 0.05f);
+            return;
+        }
+
+        _health -= amount;
+        _hpAlert = 1f;                 // subtle HUD tint instead of a full-screen red flash
+        ShooterRig.Pulse(XRNode.LeftHand, 0.18f, 0.08f);
+
+        // 荆棘：把伤害反弹给攻击者
+        if (attacker != null && !attacker.IsDead && Perks.ThornsDamage > 0)
+            attacker.TakeDamage(Perks.ThornsDamage, false, attacker.transform.position);
+
+        if (_health <= 0f)
+        {
+            _health = 0f;
+            EndRun(false);
+        }
+    }
+
+    public void OnZombieHit(Zombie zombie, bool headshot, Vector3 point)
+    {
+        if (!_runActive) return;
+        _score += headshot ? 30 : 10;
+    }
+
+    public void OnZombieKilled(Zombie zombie)
+    {
+        if (!_runActive) return;
+        _score += 20;
+        _kills++;
+        if (Perks.LifestealPerKill > 0)
+            _health = Mathf.Min(_health + Perks.LifestealPerKill, _maxHealth);
+        if (_spawner != null) _spawner.NotifyKilled();
+
+        // CHAIN：击杀向周围放电。连锁击杀本身不再触发连锁，
+        // 否则一枪可能无限递归清空整层。
+        if (!_chaining && zombie != null && Perks.ChainDamage > 0f && _spawner != null)
+        {
+            _chaining = true;
+            _spawner.DamageArea(zombie.transform.position, Perks.ChainRadius,
+                                Perks.ChainDamage, zombie, 3);
+            _chaining = false;
+        }
+    }
+
+    /// <summary>荆棘词条用：玩家受击时对攻击者反弹伤害。</summary>
+    public int ThornsDamage { get { return Perks.ThornsDamage; } }
+
+    void EndRun(bool victory)
+    {
+        _runActive = false;
+        _phase = Phase.Settle;
+        _choiceUI.ClearNow();
+
+        if (_banner != null)
+        {
+            _banner.text = (victory ? "通关" : "阵亡")
+                         + "\n分数 " + _score
+                         + "\n第 " + Mathf.Min(_layer + 1, Layers.Length) + " 层 /" + Layers.Length
+                         + "\n击杀 " + _kills
+                         + "\n用时 " + TimeText()
+                         + "\n\n按任意键重开";
+            _banner.color = victory ? new Color(0.4f, 1f, 0.5f) : new Color(1f, 0.35f, 0.3f);
+        }
+    }
+}

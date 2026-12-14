@@ -1,0 +1,605 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+/// <summary>僵尸类型。数值差异写在 Zombie.TypeInfo 里，外观用各自的设定图。</summary>
+public enum ZombieType
+{
+    Ranger,      // 护林员：基准
+    Lumberjack,  // 伐木工：血厚、慢、个头大
+    Hiker,       // 背包客：脆、快、个头小
+}
+
+/// <summary>
+/// Small zombie: walks toward the player with a stepping gait, stops and detours
+/// around obstacles, attacks in melee, takes sword/gun damage.
+///
+/// 外观用设定图做的十字面片（Resources/ZombieTypes），三种类型各一张。
+/// 面片没有骨骼，走路靠整体上下起伏 + 左右摇摆来表现；程序化分体模型保留为兜底。
+/// </summary>
+public class Zombie : MonoBehaviour
+{
+    public ZombieGameManager Game { get; private set; }
+    public bool IsDead { get; private set; }
+
+    public static bool useImportedModel = true;
+    public static float targetHeight = 1.2f;
+
+    public ZombieType Type { get; private set; }
+
+    /// <summary>场上活着的僵尸（瞄准吸附、爆炸查找都要用）。</summary>
+    public static readonly List<Zombie> Active = new List<Zombie>();
+
+    /// <summary>头部命中盒的世界坐标，吸附以它为目标点。</summary>
+    public Vector3 HeadWorld
+    {
+        get { return _headCol != null ? _headCol.transform.position : transform.position + Vector3.up; }
+    }
+
+    void OnEnable() { if (!Active.Contains(this)) Active.Add(this); }
+    void OnDisable() { Active.Remove(this); }
+
+    struct TypeStats
+    {
+        public float HpMul;
+        public float SpeedMul;
+        public float HeightMul;
+        public TypeStats(float hp, float sp, float h) { HpMul = hp; SpeedMul = sp; HeightMul = h; }
+    }
+
+    static readonly TypeStats[] TypeInfo =
+    {
+        new TypeStats(1.00f, 1.00f, 1.00f),   // 护林员：基准
+        new TypeStats(1.70f, 0.85f, 1.14f),   // 伐木工：厚血慢速
+        new TypeStats(0.70f, 1.35f, 0.90f),   // 背包客：脆但快
+    };
+
+    static readonly string[] TypeTexturePath =
+    {
+        "ZombieTypes/zombie_ranger",
+        "ZombieTypes/zombie_lumberjack",
+        "ZombieTypes/zombie_hiker",
+    };
+    static readonly Texture2D[] TypeTex = new Texture2D[3];
+
+    static GameObject _modelPrefab;
+    static bool _modelChecked;
+
+    Transform _player;
+    float _speed;
+    float _maxHealth;
+    float _health;
+    float _attackTimer;
+    float _flashTimer;
+    float _deadTimer;
+    Renderer[] _renderers;
+    Material[][] _origMaterials;
+    Material _sharedSkin;
+    Material _sharedSuit;
+    Collider _bodyCol;
+    Collider _headCol;
+
+    // Articulated body parts (procedural fallback only).
+    Transform _legL, _legR, _armL, _armR, _torso;
+    // Imported mesh root, bobbed and rolled to fake a walking gait.
+    Transform _modelRoot;
+    Transform _cardPivot;      // 卡片本体，负责走路起伏
+    Transform _billboardTarget;
+    bool _cardVisual;      // 当前用的是面片外观（面片不能套白色受击闪白材质）
+    float _walkPhase;
+    float _walkAmp = 34f;
+
+    // Obstacle avoidance state.
+    bool _detouring;
+    float _detourSide = 1f;
+    float _stopTimer;
+
+    static Material _skinMat, _suitMat, _tieMat, _eyeMat;
+    static Material _hitFlash;
+    static readonly Dictionary<int, Material[]> _flashBuffers = new Dictionary<int, Material[]>();
+
+    /// <summary>Per-submesh white material array for the hit flash, cached by length.</summary>
+    static Material[] FlashBuffer(int length)
+    {
+        if (_flashBuffers.TryGetValue(length, out var buf)) return buf;
+        buf = new Material[length];
+        for (int i = 0; i < length; i++) buf[i] = _hitFlash;
+        _flashBuffers[length] = buf;
+        return buf;
+    }
+
+    static void EnsureMaterials()
+    {
+        if (_skinMat != null) return;
+        _skinMat = Mat(new Color(0.42f, 0.66f, 0.32f));
+        _suitMat = Mat(new Color(0.42f, 0.33f, 0.24f));
+        _tieMat = Mat(new Color(0.62f, 0.08f, 0.08f));
+        _eyeMat = Mat(new Color(0.05f, 0.05f, 0.08f));
+    }
+
+    void Awake()
+    {
+        BuildVisual();
+        // 面片外观不做白色闪白（换成不透明材质会把整片 quad 填白）
+        if (!_cardVisual)
+        {
+            _renderers = GetComponentsInChildren<Renderer>();
+            // Snapshot the original materials (per renderer, may be multi-submesh) so
+            // the hit flash can be undone exactly.
+            _origMaterials = new Material[_renderers.Length][];
+            for (int i = 0; i < _renderers.Length; i++)
+                _origMaterials[i] = _renderers[i].sharedMaterials;
+        }
+    }
+
+    // ---- 设定图面片外观 -----------------------------------------------------
+
+    static Texture2D TypeTexture(ZombieType t)
+    {
+        int i = (int)t;
+        if (i < 0 || i >= TypeTex.Length) return null;
+        if (TypeTex[i] == null)
+            TypeTex[i] = Resources.Load<Texture2D>(TypeTexturePath[i]);
+        return TypeTex[i];
+    }
+
+    /// <summary>
+    /// 用设定图做十字面片。返回 false 表示该类型没有贴图，交给 OBJ / 程序化兜底。
+    /// 面片高度按类型身高缩放，pivot 在脚底。
+    /// </summary>
+    bool BuildCardVisual(ZombieType type)
+    {
+        var tex = TypeTexture(type);
+        if (tex == null) return false;
+
+        if (_modelRoot != null) RuntimeUtil.Kill(_modelRoot.gameObject);
+
+        float h = targetHeight * TypeInfo[(int)type].HeightMul;
+        var go = new GameObject("Zombie Card");
+        go.transform.SetParent(transform, false);
+        go.transform.localPosition = Vector3.zero;
+        go.transform.localRotation = Quaternion.identity;
+        go.transform.localScale = Vector3.one * h;
+
+        _modelRoot = go.transform;
+
+        // 卡片挂在 pivot 上，pivot 负责走路起伏，root 只负责朝向玩家
+        var pivot = new GameObject("Pivot");
+        pivot.transform.SetParent(go.transform, false);
+        pivot.AddComponent<MeshFilter>().sharedMesh = Foliage.CardFacing(tex);
+        _cardPivot = pivot.transform;
+
+        var mr = pivot.AddComponent<MeshRenderer>();
+        mr.sharedMaterial = Foliage.Cutout(tex);
+        mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        mr.receiveShadows = false;
+
+        _cardVisual = true;
+        return true;
+    }
+
+    /// <summary>面片始终绕 Y 轴朝向玩家——敌人是"正面示人"的精灵，绕圈看也不会变薄。</summary>
+    public void Billboard()
+    {
+        if (!_cardVisual || _modelRoot == null || _billboardTarget == null) return;
+        Vector3 dir = _billboardTarget.position - transform.position;
+        dir.y = 0f;
+        if (dir.sqrMagnitude < 0.01f) return;
+        _modelRoot.rotation = Quaternion.LookRotation(dir);
+    }
+
+    /// <summary>命中盒按类型身高缩放，否则小个子僵尸的"头"会飘在头顶上。</summary>
+    void ApplyHitboxScale(float heightMul)
+    {
+        float h = targetHeight * heightMul;
+        if (_headCol != null)
+        {
+            _headCol.transform.localPosition = new Vector3(0f, h * 0.86f, 0.01f);
+            ((SphereCollider)_headCol).radius = h * 0.158f;
+        }
+        if (_bodyCol != null)
+        {
+            _bodyCol.transform.localPosition = new Vector3(0f, h * 0.47f, 0f);
+            var cap = _bodyCol as CapsuleCollider;
+            if (cap != null)
+            {
+                cap.height = h * 0.93f;
+                cap.radius = h * 0.23f;
+            }
+        }
+    }
+
+    static void EnsureModel()
+    {
+        if (_modelChecked) return;
+        _modelChecked = true;
+        _modelPrefab = Resources.Load<GameObject>("Zombie/zombie_low");
+        if (_modelPrefab == null)
+            Debug.LogWarning("[Zombie] model not found at Resources/Zombie/zombie_low, using primitive fallback.");
+    }
+
+    static GameObject Part(string name, PrimitiveType type, Transform parent,
+                            Vector3 localPos, Vector3 localScale, Material mat)
+    {
+        var go = GameObject.CreatePrimitive(type);
+        go.name = name;
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = localPos;
+        go.transform.localScale = localScale;
+        go.GetComponent<Renderer>().sharedMaterial = mat;
+        Object.Destroy(go.GetComponent<Collider>());
+        return go;
+    }
+
+    void BuildVisual()
+    {
+        EnsureMaterials();
+        _sharedSkin = _skinMat;
+        _sharedSuit = _suitMat;
+
+        // 优先用设定图做面片；没有贴图才退回 OBJ / 程序化分体
+        if (!BuildCardVisual(Type))
+        {
+            if (useImportedModel) EnsureModel();
+            if (useImportedModel && _modelPrefab != null)
+            {
+            var inst = Instantiate(_modelPrefab, transform);
+            inst.name = "Zombie Model";
+            inst.transform.localPosition = Vector3.zero;
+            inst.transform.localRotation = Quaternion.identity;
+            inst.transform.localScale = Vector3.one * (targetHeight / 0.2527f);
+            _modelRoot = inst.transform;
+            if (!ApplyTwoTone(inst))
+            {
+                foreach (var r in inst.GetComponentsInChildren<Renderer>())
+                    r.sharedMaterial = _sharedSkin;
+            }
+        }
+        else
+        {
+            // ---- articulated PvZ-style zombie, ~1.2 m tall ----
+            _torso = new GameObject("Body").transform;
+            _torso.SetParent(transform, false);
+
+            // Hips / suit torso: capsule 0.35..0.95.
+            Part("Torso", PrimitiveType.Capsule, _torso,
+                 new Vector3(0f, 0.62f, 0f), new Vector3(0.42f, 0.33f, 0.34f), _sharedSuit);
+            // Red tie on the chest.
+            Part("Tie", PrimitiveType.Cube, _torso,
+                 new Vector3(0f, 0.70f, 0.185f), new Vector3(0.07f, 0.24f, 0.03f), _tieMat);
+            // Head: green sphere with dark cartoon eyes.
+            Part("Head", PrimitiveType.Sphere, _torso,
+                 new Vector3(0f, 1.10f, 0.02f), Vector3.one * 0.34f, _sharedSkin);
+            Part("EyeL", PrimitiveType.Sphere, _torso,
+                 new Vector3(-0.075f, 1.14f, 0.165f), Vector3.one * 0.055f, _eyeMat);
+            Part("EyeR", PrimitiveType.Sphere, _torso,
+                 new Vector3(0.075f, 1.14f, 0.165f), Vector3.one * 0.055f, _eyeMat);
+
+            // Legs: hip pivots at y=0.55 so they swing around the X axis like knees/hips.
+            _legL = new GameObject("LegL").transform;
+            _legL.SetParent(_torso, false);
+            _legL.localPosition = new Vector3(-0.115f, 0.55f, 0f);
+            Part("LegMeshL", PrimitiveType.Capsule, _legL,
+                 new Vector3(0f, -0.27f, 0f), new Vector3(0.15f, 0.27f, 0.15f), _sharedSuit);
+            _legR = new GameObject("LegR").transform;
+            _legR.SetParent(_torso, false);
+            _legR.localPosition = new Vector3(0.115f, 0.55f, 0f);
+            Part("LegMeshR", PrimitiveType.Capsule, _legR,
+                 new Vector3(0f, -0.27f, 0f), new Vector3(0.15f, 0.27f, 0.15f), _sharedSuit);
+
+            // Arms: shoulder pivots, rotated forward in a classic zombie reach.
+            _armL = new GameObject("ArmL").transform;
+            _armL.SetParent(_torso, false);
+            _armL.localPosition = new Vector3(-0.245f, 0.90f, 0f);
+            _armL.localRotation = Quaternion.Euler(-72f, 0f, 8f);
+            Part("ArmMeshL", PrimitiveType.Capsule, _armL,
+                 new Vector3(0f, -0.22f, 0f), new Vector3(0.11f, 0.22f, 0.11f), _sharedSuit);
+            _armR = new GameObject("ArmR").transform;
+            _armR.SetParent(_torso, false);
+            _armR.localPosition = new Vector3(0.245f, 0.90f, 0f);
+            _armR.localRotation = Quaternion.Euler(-72f, 0f, -8f);
+            Part("ArmMeshR", PrimitiveType.Capsule, _armR,
+                 new Vector3(0f, -0.22f, 0f), new Vector3(0.11f, 0.22f, 0.11f), _sharedSuit);
+        }
+        }   // 结束 if (!BuildCardVisual)
+
+        // Separate head collider enables headshot detection.
+        var headGo = new GameObject("Head Hitbox");
+        headGo.transform.SetParent(transform, false);
+        headGo.transform.localPosition = new Vector3(0f, 1.03f, 0.02f);
+        _headCol = headGo.AddComponent<SphereCollider>();
+        ((SphereCollider)_headCol).radius = 0.19f;
+
+        var bodyGo = new GameObject("Body Hitbox");
+        bodyGo.transform.SetParent(transform, false);
+        bodyGo.transform.localPosition = new Vector3(0f, 0.56f, 0f);
+        var cap = bodyGo.AddComponent<CapsuleCollider>();
+        cap.height = 1.12f;
+        cap.radius = 0.28f;
+        _bodyCol = cap;
+    }
+
+    // ---- two-tone skinning for the untextured print model -------------------
+    // The OBJ has no materials, so split it into two submeshes by height:
+    // head (upper ~22%) gets zombie skin, the rest gets the brown suit.
+    static Mesh _twoToneMesh;
+    static Material[] _twoToneMats;
+
+    static bool ApplyTwoTone(GameObject model)
+    {
+        var mf = model.GetComponentInChildren<MeshFilter>();
+        if (mf == null || mf.sharedMesh == null) return false;
+
+        if (_twoToneMesh == null)
+        {
+            try
+            {
+                var src = mf.sharedMesh;
+                var verts = src.vertices;              // needs Read/Write on the model
+                if (verts.Length == 0) return false;
+
+                float minY = float.MaxValue, maxY = float.MinValue;
+                for (int i = 0; i < verts.Length; i++)
+                {
+                    float y = verts[i].y;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+                float cut = Mathf.Lerp(minY, maxY, 0.78f);
+
+                int[] tris = src.triangles;
+                var head = new List<int>(tris.Length / 4);
+                var body = new List<int>(tris.Length);
+                for (int i = 0; i + 2 < tris.Length; i += 3)
+                {
+                    float cy = (verts[tris[i]].y + verts[tris[i + 1]].y + verts[tris[i + 2]].y) / 3f;
+                    var dst = cy >= cut ? head : body;
+                    dst.Add(tris[i]);
+                    dst.Add(tris[i + 1]);
+                    dst.Add(tris[i + 2]);
+                }
+
+                var mesh = Object.Instantiate(src);
+                mesh.name = "ZombieTwoTone";
+                mesh.subMeshCount = 2;
+                mesh.SetTriangles(body, 0, false);
+                mesh.SetTriangles(head, 1, false);
+                mesh.RecalculateBounds();
+                _twoToneMesh = mesh;
+                _twoToneMats = new[] { _suitMat, _skinMat };
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning("[Zombie] two-tone skin failed, using flat colour: " + e.Message);
+                _twoToneMesh = new Mesh();   // sentinel so we don't retry every spawn
+                _twoToneMats = null;
+            }
+        }
+
+        if (_twoToneMesh == null || _twoToneMats == null) return false;
+        mf.sharedMesh = _twoToneMesh;
+        var mr = mf.GetComponent<MeshRenderer>();
+        if (mr != null) mr.sharedMaterials = _twoToneMats;
+        return true;
+    }
+
+    static Material Mat(Color c)
+    {
+        var m = new Material(Shader.Find("Standard"));
+        m.color = c;
+        return m;
+    }
+
+    public void Init(ZombieGameManager game, Transform player, float speed, float health,
+                     Vector3 pos, ZombieType type)
+    {
+        var st = TypeInfo[(int)type];
+
+        Game = game;
+        _player = player;
+        _speed = speed * st.SpeedMul;
+        _maxHealth = health * st.HpMul;
+        _health = _maxHealth;
+        IsDead = false;
+        _attackTimer = Random.Range(0.3f, 1.1f);
+        _flashTimer = 0f;
+        _deadTimer = 0f;
+        _walkPhase = Random.Range(0f, Mathf.PI * 2f);
+        _detouring = false;
+        _stopTimer = 0f;
+
+        _billboardTarget = player;
+
+        // 对象池复用：类型变了就换一张贴图
+        if (type != Type || _modelRoot == null)
+        {
+            Type = type;
+            BuildCardVisual(type);
+        }
+        ApplyHitboxScale(st.HeightMul);
+
+        transform.position = pos;
+        transform.rotation = Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
+        transform.localScale = Vector3.one;
+        if (_torso != null) _torso.localPosition = Vector3.zero;
+        if (_modelRoot != null)
+        {
+            _modelRoot.localPosition = Vector3.zero;
+            _modelRoot.localRotation = Quaternion.identity;
+        }
+        gameObject.SetActive(true);
+        if (_bodyCol != null) _bodyCol.enabled = true;
+        if (_headCol != null) _headCol.enabled = true;
+    }
+
+    void Update()
+    {
+        if (IsDead)
+        {
+            _deadTimer -= Time.deltaTime;
+            transform.Rotate(0f, 0f, 120f * Time.deltaTime);
+            if (_deadTimer <= 0f)
+                gameObject.SetActive(false);
+            return;
+        }
+
+        if (_player == null) return;
+        Vector3 toPlayer = _player.position - transform.position;
+        toPlayer.y = 0f;
+        float dist = toPlayer.magnitude;
+
+        Vector3 moveDir = Vector3.zero;
+        if (dist > 0.01f)
+        {
+            Vector3 dir = toPlayer / dist;
+            moveDir = ChooseMoveDir(dir);
+            if (moveDir.sqrMagnitude > 0.001f)
+            {
+                var p = transform.position + moveDir * (_speed * Time.deltaTime);
+                p.y = ForestBuilder.TerrainHeight(p.x, p.z);
+                transform.position = p;
+                transform.rotation = Quaternion.Slerp(transform.rotation,
+                    Quaternion.LookRotation(moveDir), 6f * Time.deltaTime);
+            }
+        }
+        AnimateWalk(moveDir.sqrMagnitude > 0.001f);
+        Billboard();
+
+        _attackTimer -= Time.deltaTime;
+        if (dist < 1.35f && _attackTimer <= 0f)
+        {
+            _attackTimer = 1.2f;
+            if (Game != null) Game.DamagePlayer(10, this);
+        }
+
+        if (_flashTimer > 0f)
+        {
+            _flashTimer -= Time.deltaTime;
+            if (_flashTimer <= 0f && _renderers != null)
+                RestoreMaterials();
+        }
+    }
+
+    /// Stop briefly when an obstacle is ahead, then walk around it.
+    Vector3 ChooseMoveDir(Vector3 dir)
+    {
+        const float ahead = 0.95f;
+        if (!ForestBuilder.ObstacleAt(transform.position + dir * ahead))
+        {
+            _detouring = false;
+            return dir;
+        }
+
+        if (!_detouring)
+        {
+            _detouring = true;
+            _stopTimer = 0.35f; // stop for a beat before going around
+            // Prefer the side that is already more open.
+            Vector3 right = new Vector3(dir.z, 0f, -dir.x);
+            _detourSide = ForestBuilder.ObstacleAt(transform.position + (dir + right * 0.7f).normalized * ahead) ? -1f : 1f;
+        }
+
+        if (_stopTimer > 0f)
+        {
+            _stopTimer -= Time.deltaTime;
+            return Vector3.zero;
+        }
+
+        float[] angles = { 50f, 95f, 140f, -50f, -95f, -140f };
+        for (int i = 0; i < angles.Length; i++)
+        {
+            float a = angles[i] * _detourSide;
+            var cand = Quaternion.Euler(0f, a, 0f) * dir;
+            if (!ForestBuilder.ObstacleAt(transform.position + cand * 1.1f))
+                return cand;
+        }
+        return Quaternion.Euler(0f, 180f, 0f) * dir; // fully boxed in: turn around
+    }
+
+    /// Alternating leg swing + torso bob, phase driven by speed (steps, not slide).
+    /// The imported mesh has no skeleton, so it gets a step bob plus a hip roll
+    /// that reads as weight shifting from one foot to the other.
+    void AnimateWalk(bool walking)
+    {
+        if (_cardPivot != null)
+        {
+            // 卡片：脚下起伏 + 左右摇摆，读起来像蹒跚走路
+            if (walking) _walkPhase += (_speed * 3.6f + 1.2f) * Time.deltaTime;
+            float cs = walking ? Mathf.Sin(_walkPhase) : 0f;
+            _cardPivot.localPosition = new Vector3(0f, walking ? Mathf.Abs(cs) * 0.035f : 0f, 0f);
+            _cardPivot.localRotation = Quaternion.Euler(0f, 0f, walking ? cs * 4.5f : 0f);
+            return;
+        }
+
+        if (_modelRoot != null)
+        {
+            if (walking) _walkPhase += (_speed * 3.6f + 1.2f) * Time.deltaTime;
+            float s = walking ? Mathf.Sin(_walkPhase) : 0f;
+            float stepBob = walking ? Mathf.Abs(s) * 0.05f : 0f;   // two steps per cycle
+            float roll = walking ? s * 6f : 0f;                    // side-to-side weight shift
+            float lean = walking ? 4f : 0f;                        // shamble forward
+            _modelRoot.localPosition = new Vector3(0f, stepBob, 0f);
+            _modelRoot.localRotation = Quaternion.Euler(lean, 0f, roll);
+            return;
+        }
+
+        if (_torso == null || _legL == null) return;
+        if (walking) _walkPhase += (_speed * 3.2f + 0.8f) * Time.deltaTime;
+        float swingDeg = walking ? Mathf.Sin(_walkPhase) * _walkAmp : 0f;
+        _legL.localRotation = Quaternion.Slerp(_legL.localRotation, Quaternion.Euler(swingDeg, 0f, 0f), 12f * Time.deltaTime);
+        _legR.localRotation = Quaternion.Slerp(_legR.localRotation, Quaternion.Euler(-swingDeg, 0f, 0f), 12f * Time.deltaTime);
+
+        // Subtle bob synced with the steps.
+        float bob = walking ? Mathf.Abs(Mathf.Sin(_walkPhase)) * 0.045f : 0f;
+        _torso.localPosition = new Vector3(0f, bob, 0f);
+
+        // Arms sway a little around the zombie reach pose.
+        if (_armL != null)
+        {
+            float sway = Mathf.Sin(_walkPhase) * 5f;
+            _armL.localRotation = Quaternion.Euler(-72f + sway, 0f, 8f);
+            _armR.localRotation = Quaternion.Euler(-72f - sway, 0f, -8f);
+        }
+    }
+
+    void RestoreMaterials()
+    {
+        if (_renderers == null) return;
+        for (int i = 0; i < _renderers.Length; i++)
+            if (_renderers[i] != null && _origMaterials[i] != null)
+                _renderers[i].sharedMaterials = _origMaterials[i];
+    }
+
+    public bool IsHeadshot(Collider hitCollider)
+    {
+        return hitCollider == _headCol;
+    }
+
+    public void TakeDamage(float damage, bool headshot, Vector3 hitPoint)
+    {
+        if (IsDead) return;
+        _health -= damage;
+        _flashTimer = 0.08f;
+        if (_renderers != null)
+        {
+            if (_hitFlash == null) _hitFlash = Mat(Color.white);
+            foreach (var r in _renderers)
+                if (r != null) r.sharedMaterials = FlashBuffer(r.sharedMaterials.Length);
+        }
+        if (Game != null) Game.OnZombieHit(this, headshot, hitPoint);
+        if (_health <= 0f) Die();
+    }
+
+    void Die()
+    {
+        IsDead = true;
+        _deadTimer = 1.6f;
+        if (_bodyCol != null) _bodyCol.enabled = false;
+        if (_headCol != null) _headCol.enabled = false;
+        if (Game != null) Game.OnZombieKilled(this);
+    }
+
+    public void Deactivate()
+    {
+        gameObject.SetActive(false);
+    }
+}
