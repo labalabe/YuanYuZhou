@@ -1,21 +1,21 @@
 @echo off
-chcp 65001 >nul
+chcp 936 >nul
 setlocal
 
 :: ============================================================
-::  æŠŠæœ¬å·¥ç¨‹æ¨é€åˆ° GitHubï¼ˆèµ° SSH over 443ï¼‰
+::  °Ñ±¾¹¤³ÌÍÆËÍµ½ GitHub£¨×ß SSH over 443£©
 ::
-::  ç”¨æ³•ï¼š
-::    push_github.bat <GitHubç”¨æˆ·å> [ä»“åº“å]
-::  ä¾‹ï¼š
+::  ÓÃ·¨£º
+::    push_github.bat <GitHubÓÃ»§Ãû> [²Ö¿âÃû]
+::  Àı£º
 ::    push_github.bat shenyuke ZombieForestVR
 ::
-::  å‰ç½®ï¼šå·²æŠŠ ~/.ssh/id_ed25519_github.pub æ·»åŠ åˆ° GitHub -> Settings -> SSH keysï¼Œ
-::        å¹¶åœ¨ GitHub ä¸Šå»ºå¥½åŒåç©ºä»“åº“ã€‚
+::  Ç°ÖÃ£ºÒÑ°Ñ ~/.ssh/id_ed25519_github.pub Ìí¼Óµ½ GitHub -> Settings -> SSH keys£¬
+::        ²¢ÔÚ GitHub ÉÏ½¨ºÃÍ¬Ãû¿Õ²Ö¿â¡£
 :: ============================================================
 
 if "%~1"=="" (
-    echo ç”¨æ³•: push_github.bat ^<GitHubç”¨æˆ·å^> [ä»“åº“å]
+    echo ÓÃ·¨: push_github.bat ^<GitHubÓÃ»§Ãû^> [²Ö¿âÃû]
     pause
     exit /b 1
 )
@@ -23,38 +23,38 @@ set "GH_USER=%~1"
 set "GH_REPO=%~2"
 if "%GH_REPO%"=="" set "GH_REPO=ZombieForestVR"
 
-:: Git Bash çš„ HOME åœ¨æœ¬æœºè¢«è§£ææˆä¹±ç è·¯å¾„ï¼Œæ˜¾å¼æŒ‡å®šï¼Œå¦åˆ™æ‰¾ä¸åˆ° ~/.ssh
+:: Git Bash µÄ HOME ÔÚ±¾»ú±»½âÎö³ÉÂÒÂëÂ·¾¶£¬ÏÔÊ½Ö¸¶¨£¬·ñÔòÕÒ²»µ½ ~/.ssh
 set "HOME=%USERPROFILE%"
 
 cd /d "%~dp0"
 
-echo [1/3] éªŒè¯ SSH èº«ä»½...
+echo [1/3] ÑéÖ¤ SSH Éí·İ...
 ssh -o IdentitiesOnly=yes -T git@github.com
 if errorlevel 1 (
     echo.
-    echo [é”™è¯¯] SSH è®¤è¯å¤±è´¥ã€‚è¯·ç¡®è®¤ï¼š
-    echo        1) å…¬é’¥å·²æ·»åŠ åˆ° https://github.com/settings/keys
-    echo        2) ä½¿ç”¨çš„æ˜¯ Authentication Keyï¼ˆä¸æ˜¯ Signing Keyï¼‰
+    echo [´íÎó] SSH ÈÏÖ¤Ê§°Ü¡£ÇëÈ·ÈÏ£º
+    echo        1) ¹«Ô¿ÒÑÌí¼Óµ½ https://github.com/settings/keys
+    echo        2) Ê¹ÓÃµÄÊÇ Authentication Key£¨²»ÊÇ Signing Key£©
     pause
     exit /b 1
 )
 
 echo.
-echo [2/3] é…ç½®è¿œç«¯ %GH_USER%/%GH_REPO% ...
+echo [2/3] ÅäÖÃÔ¶¶Ë %GH_USER%/%GH_REPO% ...
 git remote remove origin >nul 2>&1
 git remote add origin git@github.com:%GH_USER%/%GH_REPO%.git
 git remote -v
 
 echo.
-echo [3/3] æ¨é€ main åˆ†æ”¯...
+echo [3/3] ÍÆËÍ main ·ÖÖ§...
 git push -u origin main
 if errorlevel 1 (
     echo.
-    echo [å¤±è´¥] å¸¸è§åŸå› ï¼šä»“åº“ä¸å­˜åœ¨ã€ä»“åº“åä¸ä¸€è‡´ã€æˆ–ä»“åº“å·²æœ‰æäº¤å¯¼è‡´å†²çªã€‚
+    echo [Ê§°Ü] ³£¼ûÔ­Òò£º²Ö¿â²»´æÔÚ¡¢²Ö¿âÃû²»Ò»ÖÂ¡¢»ò²Ö¿âÒÑÓĞÌá½»µ¼ÖÂ³åÍ»¡£
     pause
     exit /b 1
 )
 
 echo.
-echo [OK] å·²æ¨é€ï¼šhttps://github.com/%GH_USER%/%GH_REPO%
+echo [OK] ÒÑÍÆËÍ£ºhttps://github.com/%GH_USER%/%GH_REPO%
 pause
