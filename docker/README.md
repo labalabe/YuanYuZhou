@@ -51,14 +51,31 @@ curl http://localhost:8080/api/health
 替代方案已经落地：`ZombieBuildRunner.BuildAll` + 固定 `E:\unity\Editor\Unity.exe`，
 一条命令产出 APK；素材与后端由容器保证环境一致。三者组合已覆盖「环境可复现」的目标。
 
-## 四、当前机器状态
+## 四、本机实跑结果（2026-12-14）
 
-编写本配置时本机**未安装 Docker Desktop**（`docker` 命令不存在，WSL 被安全策略禁用），
-因此 `docker build` / `compose up` **尚未在本机实跑**。配置已完成并通过以下静态校验：
+Docker Desktop 4.102.0 已安装到 `C:\Program Files\Docker\Docker`（数据目录
+`D:\Docker\DockerDesktopWSL`），引擎 29.10.1 / Compose v5.8.1，以下全部实跑通过：
 
-- `docker-compose.yml` YAML 解析通过，服务/卷/profile 引用关系完整；
-- 两个 Dockerfile 的 `COPY` 源路径均存在于工程内；
-- 管线脚本 `py_compile` 全部通过，`artpath` 映射在不设环境变量时保持原路径不变。
+| 验证项 | 结果 |
+|---|---|
+| `compose --profile pipeline build` | ✅ `zombie-forest-vr/pipeline:1.0` 构建成功 |
+| `run --rm pipeline selftest.py` | ✅ 依赖 / 路径映射 / 目录可写 全绿 |
+| `run --rm pipeline split_tree.py` | ✅ 原始 11517 面 → 取单棵 4697 面，写入 `Assets/Resources/Tree` |
+| `compose --profile backend build server` | ✅ `zombie-forest-vr/server:1.0`（Maven 多阶段，1m27s） |
+| `compose --profile backend up -d` | ✅ mysql:8.4 healthy，server Running |
+| `GET http://localhost:8080/api/leaderboard` | ✅ HTTP 200 + `[]`，HikariPool 已连 MySQL |
 
-装好 Docker Desktop 后执行 `docker compose --profile pipeline run --rm pipeline selftest.py`
-即可得到运行时验证。
+实跑中修正了两处真实问题，已提交：
+
+1. **容器内路径映射失效**：Linux 下 `os.path.basename` 不把 `\` 当分隔符，
+   映射结果是 `/art/in/E:\neat\cannon_src` 这类畸形路径。已改为先归一化成 POSIX 斜杠再运算，
+   并新增 `map_asset()` 处理 `Assets/SourceModels` 这类非 `Resources` 资产。
+2. **`split_tree.py` 输入路径过期**：原指向已删除的 `Tree/hero_tree.obj`，
+   改为真实源文件 `Assets/SourceModels/hero_tree_4in1.obj`。
+
+环境相关备注：
+
+- 本机 3306 被已有 MySQL 占用，compose 里 MySQL 宿主机端口改为 **3307**（容器内仍 3306）。
+- 拉基础镜像时 Docker Hub 认证被阻断（`auth.docker.io` Bad Gateway），
+  改用 `docker.m.daocloud.io` 镜像源拉取后再 `docker tag` 成本地名。
+
