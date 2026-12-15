@@ -23,12 +23,14 @@ public class ZombieGameManager : MonoBehaviour
         }
     }
 
-    // 难度曲线。第三层数量少但血厚、速度快，当作精英层。
+    // 难度曲线，共 5 层：前四层逐层加码，第五层数量少但血厚、速度快，当作精英层。
     static readonly LayerDef[] Layers =
     {
         new LayerDef("第 1 层", 12, 0.55f, 60f),
         new LayerDef("第 2 层", 16, 0.75f, 90f),
-        new LayerDef("第 3 层", 6, 0.90f, 220f),
+        new LayerDef("第 3 层", 18, 0.85f, 120f),
+        new LayerDef("第 4 层", 16, 0.95f, 170f),
+        new LayerDef("第 5 层", 8, 1.05f, 240f),
     };
 
     enum Phase { Loadout, Camp, Combat, Settle }
@@ -286,10 +288,14 @@ public class ZombieGameManager : MonoBehaviour
 
         if (_rifle != null && _hasGun) _rifle.ApplyPerks();
 
-        // 营地三选一：2 张词条 + 1 张僵尸强化牌；强化牌抽空后回到 3 张词条。
-        var buff = ZombieBuffs.Roll();
+        // 营地第一步：词条三选一（僵尸强化牌改为选完词条后单独第二步）
+        ShowPerkChoice();
+    }
+
+    void ShowPerkChoice()
+    {
         var opts = new List<PerkChoiceUI.Option>();
-        foreach (var d in Perks.RollChoices(buff != null ? 2 : 3, _hasSword, _hasGun))
+        foreach (var d in Perks.RollChoices(3, _hasSword, _hasGun))
         {
             string tag = d.Rarity == Rarity.Epic ? "[史诗] "
                        : d.Rarity == Rarity.Rare ? "[稀有] " : "";
@@ -301,19 +307,31 @@ public class ZombieGameManager : MonoBehaviour
                 Accent = Perks.RarityColor(d.Rarity),
             });
         }
-        if (buff != null)
+        _choiceUI.ShowOptions(opts);
+        _banner.text = "营地\n选择一张强化";
+        _banner.color = new Color(0.55f, 0.95f, 1f);
+    }
+
+    /// <summary>营地第二步（一层结束后）：从最多 3 张僵尸强化牌里选一张，用僵尸变强换积分倍率。</summary>
+    bool ShowZombieBuffChoice()
+    {
+        var buffs = ZombieBuffs.RollChoices(3);
+        if (buffs.Count == 0) return false;
+        var opts = new List<PerkChoiceUI.Option>();
+        foreach (var b in buffs)
         {
             opts.Add(new PerkChoiceUI.Option
             {
-                Key = "zbuff:" + buff.Id,
-                Name = buff.Name,
-                Desc = "[强化] " + buff.Desc,
+                Key = "zbuff:" + b.Id,
+                Name = b.Name,
+                Desc = "[强化] " + b.Desc,
                 Accent = new Color(1f, 0.38f, 0.30f),
             });
         }
         _choiceUI.ShowOptions(opts);
-        _banner.text = "营地\n选择一张";
-        _banner.color = new Color(0.55f, 0.95f, 1f);
+        _banner.text = "僵尸强化\n选择一张换积分倍率";
+        _banner.color = new Color(1f, 0.55f, 0.35f);
+        return true;
     }
 
     void OnPerkPicked(PerkId id)
@@ -338,6 +356,10 @@ public class ZombieGameManager : MonoBehaviour
         }
 
         if (_rifle != null && _hasGun) _rifle.ApplyPerks();
+
+        // 一层结束后（_layer > 0）：词条选完，再单独选一张僵尸强化牌；
+        // 开局前的营地（_layer == 0）没有僵尸强化这一步。
+        if (_layer > 0 && ShowZombieBuffChoice()) return;
         BeginLayer();
     }
 

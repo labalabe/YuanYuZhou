@@ -467,7 +467,7 @@ public class Zombie : MonoBehaviour
         _attackTimer -= Time.deltaTime;
         if (dist < 1.35f && _attackTimer <= 0f)
         {
-            _attackTimer = 1.2f;
+            _attackTimer = 1.2f / ZombieBuffs.AttackRateMul;   // 狂乱：攻速 +30% → 间隔变短
             if (Game != null) Game.DamagePlayer(Mathf.RoundToInt(10f * ZombieBuffs.DamageMul), this);
         }
 
