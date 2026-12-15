@@ -154,6 +154,7 @@ public class ZombieGameManager : MonoBehaviour
     void StartRun()
     {
         Perks.Reset();
+        ZombieBuffs.Reset();
         _loadout = Loadout.Dual;
         _hasSword = true;
         _hasGun = true;
@@ -212,7 +213,28 @@ public class ZombieGameManager : MonoBehaviour
         {
             if (System.Enum.TryParse(key.Substring("perk:".Length), out PerkId id))
                 OnPerkPicked(id);
+            return;
         }
+        if (key.StartsWith("zbuff:"))
+        {
+            if (System.Enum.TryParse(key.Substring("zbuff:".Length), out ZombieBuffId zb))
+                OnZombieBuffPicked(zb);
+            return;
+        }
+    }
+
+    /// <summary>选了僵尸强化牌：僵尸变强 + 本局积分倍率放大，然后进入下一层。</summary>
+    void OnZombieBuffPicked(ZombieBuffId id)
+    {
+        ZombieBuffs.Add(id);
+        if (debugLogPerks)
+            Debug.Log("[ZombieBuff] picked=" + id
+                    + "  scoreMul=" + ZombieBuffs.ScoreMul.ToString("F2")
+                    + "  hpMul=" + ZombieBuffs.HpMul.ToString("F2")
+                    + "  speedMul=" + ZombieBuffs.SpeedMul.ToString("F2")
+                    + "  dmgMul=" + ZombieBuffs.DamageMul.ToString("F2")
+                    + "  countAdd=" + ZombieBuffs.CountAdd);
+        BeginLayer();
     }
 
     void ApplyLoadout(string name)
@@ -264,7 +286,32 @@ public class ZombieGameManager : MonoBehaviour
 
         if (_rifle != null && _hasGun) _rifle.ApplyPerks();
 
-        _choiceUI.ShowPerks(Perks.RollChoices(3, _hasSword, _hasGun));
+        // 营地三选一：2 张词条 + 1 张僵尸强化牌；强化牌抽空后回到 3 张词条。
+        var buff = ZombieBuffs.Roll();
+        var opts = new List<PerkChoiceUI.Option>();
+        foreach (var d in Perks.RollChoices(buff != null ? 2 : 3, _hasSword, _hasGun))
+        {
+            string tag = d.Rarity == Rarity.Epic ? "[史诗] "
+                       : d.Rarity == Rarity.Rare ? "[稀有] " : "";
+            opts.Add(new PerkChoiceUI.Option
+            {
+                Key = "perk:" + d.Id,
+                Name = d.Name,
+                Desc = tag + d.Desc,
+                Accent = Perks.RarityColor(d.Rarity),
+            });
+        }
+        if (buff != null)
+        {
+            opts.Add(new PerkChoiceUI.Option
+            {
+                Key = "zbuff:" + buff.Id,
+                Name = buff.Name,
+                Desc = "[强化] " + buff.Desc,
+                Accent = new Color(1f, 0.38f, 0.30f),
+            });
+        }
+        _choiceUI.ShowOptions(opts);
         _banner.text = "营地\n选择一张";
         _banner.color = new Color(0.55f, 0.95f, 1f);
     }
@@ -298,7 +345,10 @@ public class ZombieGameManager : MonoBehaviour
     {
         _phase = Phase.Combat;
         var L = Layers[_layer];
-        _spawner.StartWave(L.Zombies, L.Speed, L.Hp);
+        // 僵尸强化牌：数量 / 速度 / 血量在本层生效
+        _spawner.StartWave(L.Zombies + ZombieBuffs.CountAdd,
+                           L.Speed * ZombieBuffs.SpeedMul,
+                           L.Hp * ZombieBuffs.HpMul);
         _banner.text = L.Name;
         _banner.color = new Color(1f, 0.85f, 0.3f);
         _delay = nextFloorDelay;
@@ -396,13 +446,13 @@ public class ZombieGameManager : MonoBehaviour
     public void OnZombieHit(Zombie zombie, bool headshot, Vector3 point)
     {
         if (!_runActive) return;
-        _score += headshot ? 30 : 10;
+        _score += Mathf.RoundToInt((headshot ? 30 : 10) * ZombieBuffs.ScoreMul);
     }
 
     public void OnZombieKilled(Zombie zombie)
     {
         if (!_runActive) return;
-        _score += 20;
+        _score += Mathf.RoundToInt(20 * ZombieBuffs.ScoreMul);
         _kills++;
         if (Perks.LifestealPerKill > 0)
             _health = Mathf.Min(_health + Perks.LifestealPerKill, _maxHealth);
@@ -432,6 +482,9 @@ public class ZombieGameManager : MonoBehaviour
         {
             _banner.text = (victory ? "通关" : "阵亡")
                          + "\n分数 " + _score
+                         + (ZombieBuffs.ScoreMul > 1.001f
+                            ? "  (强化×" + ZombieBuffs.ScoreMul.ToString("F2") + ")"
+                            : "")
                          + "\n第 " + Mathf.Min(_layer + 1, Layers.Length) + " 层 /" + Layers.Length
                          + "\n击杀 " + _kills
                          + "\n用时 " + TimeText()

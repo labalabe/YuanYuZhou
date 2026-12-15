@@ -468,7 +468,7 @@ public class Zombie : MonoBehaviour
         if (dist < 1.35f && _attackTimer <= 0f)
         {
             _attackTimer = 1.2f;
-            if (Game != null) Game.DamagePlayer(10, this);
+            if (Game != null) Game.DamagePlayer(Mathf.RoundToInt(10f * ZombieBuffs.DamageMul), this);
         }
 
         if (_flashTimer > 0f)
