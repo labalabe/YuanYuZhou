@@ -3,10 +3,10 @@ using UnityEngine.XR;
 using Unity.XR.CoreUtils;
 
 /// <summary>
-/// XR Origin with free locomotion, snap turning and haptics.
+/// XR Origin with free locomotion, smooth turning (right stick) and haptics.
 /// Camera/controller poses are driven directly from XR InputDevices, so the rig
 /// works both on-device and in the editor (where no HMD exists -> fixed eye height).
-/// Left stick = move relative to head direction; right stick = 30 degree snap turn.
+/// Left stick = move relative to head direction; right stick = continuous smooth turn.
 /// </summary>
 public class ShooterRig : MonoBehaviour
 {
@@ -16,7 +16,8 @@ public class ShooterRig : MonoBehaviour
     public CharacterController Body { get; private set; }
 
     public float moveSpeed = 2.5f;
-    public float snapAngle = 30f;
+    /// <summary>右摇杆平滑转向速度（度/秒，满推时）。</summary>
+    public float turnSpeed = 90f;
     public float eyeHeight = 1.6f;
 
     [Header("Controller Model")]
@@ -29,7 +30,6 @@ public class ShooterRig : MonoBehaviour
     [Tooltip("关掉手柄模型可省一点填充率")]
     public bool hideControllerModel = false;
 
-    bool _turnLatch;
     float _editorPitch;   // 编辑器/桌面：鼠标上下看的俯仰角（无 HMD 时使用）
     Transform _camT;
     Transform _offset;
@@ -149,20 +149,19 @@ public class ShooterRig : MonoBehaviour
         var rightHand = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
         if (rightHand.isValid && rightHand.TryGetFeatureValue(CommonUsages.primary2DAxis, out Vector2 turn))
         {
-            if (Mathf.Abs(turn.x) > 0.7f && !_turnLatch)
+            // 平滑转向：摇杆偏离越大转得越快，回中即停；0.15 死区防漂移。
+            float mag = Mathf.Abs(turn.x);
+            if (mag > 0.15f)
             {
-                transform.Rotate(0f, turn.x > 0f ? snapAngle : -snapAngle, 0f);
-                _turnLatch = true;
-            }
-            else if (Mathf.Abs(turn.x) < 0.3f)
-            {
-                _turnLatch = false;
+                float dir = turn.x > 0f ? 1f : -1f;
+                float amount = (mag - 0.15f) / 0.85f;   // 0..1
+                transform.Rotate(0f, dir * amount * turnSpeed * Time.deltaTime, 0f);
             }
         }
 
 #if UNITY_EDITOR || UNITY_STANDALONE
         // —— 编辑器 / 桌面键鼠模拟（没戴头显时用来测流程）——
-        // WASD 或方向键移动，Q / E 左右 30° 转向，按住鼠标右键拖动转视角。
+        // WASD 或方向键移动，Q / E 按住平滑左右转，按住鼠标右键拖动转视角。
         float kx = 0f, kz = 0f;
         if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) kz += 1f;
         if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) kz -= 1f;
@@ -178,8 +177,8 @@ public class ShooterRig : MonoBehaviour
             if (kdir.sqrMagnitude > 1f) kdir.Normalize();
             Body.Move(kdir * (moveSpeed * Perks.MoveSpeedMul * Perks.LoadoutMoveMul * Time.deltaTime));
         }
-        if (Input.GetKeyDown(KeyCode.Q)) transform.Rotate(0f, -snapAngle, 0f);
-        if (Input.GetKeyDown(KeyCode.E)) transform.Rotate(0f, snapAngle, 0f);
+        if (Input.GetKey(KeyCode.Q)) transform.Rotate(0f, -turnSpeed * Time.deltaTime, 0f);
+        if (Input.GetKey(KeyCode.E)) transform.Rotate(0f, turnSpeed * Time.deltaTime, 0f);
         if (Input.GetMouseButton(1))
         {
             transform.Rotate(0f, Input.GetAxis("Mouse X") * 2.2f, 0f);
