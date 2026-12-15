@@ -453,6 +453,7 @@ public class ZombieGameManager : MonoBehaviour
         _health -= amount;
         _hpAlert = 1f;                 // subtle HUD tint instead of a full-screen red flash
         ShooterRig.Pulse(XRNode.LeftHand, 0.18f, 0.08f);
+        GameSfx.PlayPlayerHurt();
 
         // 荆棘：把伤害反弹给攻击者
         if (attacker != null && !attacker.IsDead && Perks.ThornsDamage > 0)

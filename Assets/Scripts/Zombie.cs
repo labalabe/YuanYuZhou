@@ -573,6 +573,7 @@ public class Zombie : MonoBehaviour
         if (IsDead) return;
         _health -= damage;
         _flashTimer = 0.08f;
+        GameSfx.PlayZombieHit(headshot);
         if (_renderers != null)
         {
             if (_hitFlash == null) _hitFlash = Mat(Color.white);
