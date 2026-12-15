@@ -25,7 +25,8 @@ public class Zombie : MonoBehaviour
     public bool IsDead { get; private set; }
 
     public static bool useImportedModel = true;
-    public static float targetHeight = 1.2f;
+    /// <summary>普通僵尸身高（m）。之前 1.2m 太矮，VR 玩家平视打不到，改为接近成人身高。</summary>
+    public static float targetHeight = 1.70f;
 
     public ZombieType Type { get; private set; }
 
@@ -35,7 +36,13 @@ public class Zombie : MonoBehaviour
     /// <summary>头部命中盒的世界坐标，吸附以它为目标点。</summary>
     public Vector3 HeadWorld
     {
-        get { return _headCol != null ? _headCol.transform.position : transform.position + Vector3.up; }
+        get { return _headCol != null ? _headCol.transform.position : transform.position + Vector3.up * (targetHeight * 0.86f); }
+    }
+
+    /// <summary>胸口（身体命中盒中心）的世界坐标，用作辅助瞄准的备选目标点。</summary>
+    public Vector3 ChestWorld
+    {
+        get { return _bodyCol != null ? _bodyCol.transform.position : transform.position + Vector3.up * (targetHeight * 0.55f); }
     }
 
     void OnEnable() { if (!Active.Contains(this)) Active.Add(this); }
@@ -51,9 +58,9 @@ public class Zombie : MonoBehaviour
 
     static readonly TypeStats[] TypeInfo =
     {
-        new TypeStats(1.00f, 1.00f, 1.00f),   // 普通僵尸：基准
-        new TypeStats(1.70f, 0.85f, 1.30f),   // 大型僵尸：厚血慢速、高壮
-        new TypeStats(0.70f, 1.35f, 0.85f),   // 小型灵活僵尸：脆但快、瘦小
+        new TypeStats(1.00f, 1.00f, 1.00f),   // 普通僵尸：基准，1.70m
+        new TypeStats(1.70f, 0.85f, 1.22f),   // 大型僵尸：厚血慢速、高壮（约 2.07m）
+        new TypeStats(0.70f, 1.35f, 0.86f),   // 小型灵活僵尸：脆但快、瘦小（约 1.46m）
     };
 
     const float ModelHeight = 1.9f;          // 模型原始身高（m），按 targetHeight 归一化缩放

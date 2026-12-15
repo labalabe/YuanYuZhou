@@ -32,8 +32,8 @@ public class RifleWeapon : MonoBehaviour
 
     [Header("瞄准吸附")]
     public bool aimAssist = true;
-    /// <summary>准星与僵尸头部的夹角在此范围内才会被吸</summary>
-    public float aimAssistDegrees = 5f;
+    /// <summary>准星与僵尸（头部或胸口）的夹角在此范围内才会被吸</summary>
+    public float aimAssistDegrees = 8f;
     /// <summary>吸附强度：0 不吸，1 完全对准</summary>
     [Range(0f, 1f)] public float aimAssistStrength = 0.65f;
     public float aimAssistRange = 30f;
@@ -875,7 +875,11 @@ public class RifleWeapon : MonoBehaviour
             var z = list[i];
             if (z == null || !z.isActiveAndEnabled || z.IsDead) continue;
 
-            Vector3 to = z.HeadWorld - origin;
+            // 头部与胸口里选更接近准星的那个，矮个子僵尸瞄身体也能被吸到
+            Vector3 head = z.HeadWorld;
+            Vector3 chest = z.ChestWorld;
+            Vector3 target = Vector3.Angle(raw, head - origin) <= Vector3.Angle(raw, chest - origin) ? head : chest;
+            Vector3 to = target - origin;
             float d = to.magnitude;
             if (d < 0.4f || d > aimAssistRange) continue;
 
@@ -883,7 +887,7 @@ public class RifleWeapon : MonoBehaviour
             if (ang < bestAngle)
             {
                 bestAngle = ang;
-                bestTarget = z.HeadWorld;
+                bestTarget = target;
                 found = true;
             }
         }
