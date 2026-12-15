@@ -217,13 +217,16 @@ public class ShooterRig : MonoBehaviour
         }
         else
         {
+#if UNITY_EDITOR || UNITY_STANDALONE
+            // No HMD (editor preview): 头显与双手一起随鼠标俯仰。
+            // 手部位置绕相机原点旋转（offset 原点即眼高），低头时枪仍在视野下方；
+            // 只转相机的话枪管/刀刃仍水平，射线打不到低处僵尸。
+            var rot = Quaternion.Euler(_editorPitch, 0f, 0f);
+            t.localPosition = rot * fallback;
+            t.localRotation = rot;
+#else
             // No HMD (editor preview): hold a sensible standing pose.
             t.localPosition = fallback;
-#if UNITY_EDITOR || UNITY_STANDALONE
-            t.localRotation = node == XRNode.Head
-                ? Quaternion.Euler(_editorPitch, 0f, 0f)
-                : Quaternion.identity;
-#else
             t.localRotation = Quaternion.identity;
 #endif
         }
