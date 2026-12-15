@@ -222,6 +222,9 @@ public static class Perks
             case PerkId.SwordEnergy:
             case PerkId.SwordRift:
                 return HasSwordEvo;
+            case PerkId.SwordWave:
+                // 裂空刃自带剑气（WaveAlways），拿到裂空刃后剑气卡就不再出现
+                return IsRiftBlade;
             default:
                 return false;
         }
