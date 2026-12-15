@@ -19,9 +19,9 @@ public class SwordWeapon : MonoBehaviour
     [Header("Blade")]
     public SwordKind kind = SwordKind.Sword;
 
-    public float damage = 65f;
+    public float damage = 38f;
     public float reach = 1.6f;
-    public float cooldownTime = 0.4f;
+    public float cooldownTime = 0.6f;
 
     float _cooldown;
     GameObject _swordRoot;
@@ -94,9 +94,9 @@ public class SwordWeapon : MonoBehaviour
         }
         else
         {
-            damage = 65f;
+            damage = 38f;
             reach = 1.6f;
-            cooldownTime = 0.4f;
+            cooldownTime = 0.6f;
         }
     }
 

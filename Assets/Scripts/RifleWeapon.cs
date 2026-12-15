@@ -26,9 +26,9 @@ public class RifleWeapon : MonoBehaviour
     /// <summary>运行时生效值，已叠加词条。HUD 读这个。</summary>
     public int magazineSize = 30;
     public float reloadTime = 1.4f;
-    public float damage = 45f;
-    public float headshotMultiplier = 2.4f;
-    public float fireInterval = 0.12f;
+    public float damage = 26f;
+    public float headshotMultiplier = 2.0f;
+    public float fireInterval = 0.18f;
 
     [Header("瞄准吸附")]
     public bool aimAssist = true;
@@ -148,9 +148,9 @@ public class RifleWeapon : MonoBehaviour
             default:
                 baseMagazineSize = 30;
                 baseReloadTime = 1.4f;
-                damage = 45f;
-                fireInterval = 0.12f;
-                headshotMultiplier = 2.4f;
+                damage = 26f;
+                fireInterval = 0.18f;
+                headshotMultiplier = 2.0f;
                 _pellets = 1;
                 _spreadDeg = 0f;
                 break;
