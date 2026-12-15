@@ -1,6 +1,7 @@
 package com.picodev.zombie.auth;
 
 import com.picodev.zombie.auth.AuthDtos.AuthResp;
+import com.picodev.zombie.auth.AuthDtos.DeviceLoginReq;
 import com.picodev.zombie.auth.AuthDtos.LoginReq;
 import com.picodev.zombie.auth.AuthDtos.PairPollResp;
 import com.picodev.zombie.auth.AuthDtos.PairStartResp;
@@ -13,6 +14,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.security.SecureRandom;
 import java.util.List;
@@ -26,13 +29,16 @@ public class AuthService {
     private final PlayerDao playerDao;
     private final JwtService jwtService;
     private final JdbcTemplate jdbc;
+    private final TransactionTemplate txTemplate;
     private final PasswordEncoder encoder = new BCryptPasswordEncoder();
     private final SecureRandom random = new SecureRandom();
 
-    public AuthService(PlayerDao playerDao, JwtService jwtService, JdbcTemplate jdbc) {
+    public AuthService(PlayerDao playerDao, JwtService jwtService, JdbcTemplate jdbc,
+                       PlatformTransactionManager txManager) {
         this.playerDao = playerDao;
         this.jwtService = jwtService;
         this.jdbc = jdbc;
+        this.txTemplate = new TransactionTemplate(txManager);
     }
 
     public AuthResp register(RegisterReq req) {
@@ -56,6 +62,70 @@ public class AuthService {
             throw ApiException.unauthorized("用户名或密码错误");
         }
         return new AuthResp(jwtService.issue(row.id()), row.id(), row.username());
+    }
+
+    /**
+     * 头显设备免密登录：同一个 deviceId 永远对应同一个玩家。
+     * 首次出现时在一个事务里建玩家（随机不可知密码）并登记设备绑定；
+     * 并发首登撞唯一键时回滚后重查已绑定账号。
+     */
+    public AuthResp deviceLogin(DeviceLoginReq req) {
+        String deviceId = req.deviceId().trim();
+        Long existing = findDevicePlayer(deviceId);
+        if (existing != null) {
+            return deviceSession(existing);
+        }
+        try {
+            Long playerId = txTemplate.execute(status -> {
+                Long again = findDevicePlayer(deviceId);
+                if (again != null) {
+                    return again;
+                }
+                String username = generateDeviceUsername();
+                // 设备号不走密码登录，写一段随机 UUID 的 bcrypt 占位
+                long id = playerDao.insert(username, encoder.encode(UUID.randomUUID().toString()));
+                jdbc.update("INSERT INTO device_accounts (device_id, player_id) VALUES (?, ?)",
+                        deviceId, id);
+                return id;
+            });
+            if (playerId == null) {
+                throw new ApiException(500, "设备登录失败，请重试");
+            }
+            return deviceSession(playerId);
+        } catch (DuplicateKeyException e) {
+            // 同一设备并发首登：另一个请求已经建好，直接取它
+            Long playerId = findDevicePlayer(deviceId);
+            if (playerId == null) {
+                throw e;
+            }
+            return deviceSession(playerId);
+        }
+    }
+
+    private Long findDevicePlayer(String deviceId) {
+        List<Long> ids = jdbc.query(
+                "SELECT player_id FROM device_accounts WHERE device_id = ?",
+                (rs, i) -> rs.getLong(1), deviceId);
+        return ids.isEmpty() ? null : ids.get(0);
+    }
+
+    private AuthResp deviceSession(long playerId) {
+        jdbc.update("UPDATE device_accounts SET last_login_at = NOW() WHERE player_id = ?", playerId);
+        PlayerRow row = playerDao.findById(playerId)
+                .orElseThrow(() -> ApiException.notFound("玩家不存在"));
+        return new AuthResp(jwtService.issue(row.id()), row.id(), row.username());
+    }
+
+    private String generateDeviceUsername() {
+        for (int i = 0; i < 12; i++) {
+            String name = String.format("玩家_%04X", random.nextInt(0x10000));
+            Boolean taken = jdbc.queryForObject(
+                    "SELECT EXISTS(SELECT 1 FROM players WHERE username = ?)", Boolean.class, name);
+            if (!Boolean.TRUE.equals(taken)) {
+                return name;
+            }
+        }
+        throw new ApiException(500, "账号生成失败，请重试");
     }
 
     /**

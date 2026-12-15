@@ -1,6 +1,7 @@
 package com.picodev.zombie.auth;
 
 import com.picodev.zombie.auth.AuthDtos.AuthResp;
+import com.picodev.zombie.auth.AuthDtos.DeviceLoginReq;
 import com.picodev.zombie.auth.AuthDtos.LoginReq;
 import com.picodev.zombie.auth.AuthDtos.PairBindReq;
 import com.picodev.zombie.auth.AuthDtos.PairPollResp;
@@ -32,6 +33,12 @@ public class AuthController {
     @PostMapping("/api/auth/login")
     public AuthResp login(@Valid @RequestBody LoginReq req) {
         return authService.login(req);
+    }
+
+    /** 头显：设备免密登录（首次自动建号，之后固定返回同一账号） */
+    @PostMapping("/api/auth/device-login")
+    public AuthResp deviceLogin(@Valid @RequestBody DeviceLoginReq req) {
+        return authService.deviceLogin(req);
     }
 
     /** 头显：申请配对码 */

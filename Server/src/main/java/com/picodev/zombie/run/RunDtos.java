@@ -21,7 +21,7 @@ public final class RunDtos {
     public record FinishReq(
             @NotNull(message = "runId 不能为空") Long runId,
             @Min(value = 1, message = "depth 至少为 1")
-            @Max(value = 4, message = "depth 最多为 4")
+            @Max(value = 5, message = "depth 最多为 5")
             int depth,
             @Min(value = 0, message = "kills 不能为负") int kills,
             @Min(value = 0, message = "durationS 不能为负") int durationS,
@@ -31,7 +31,8 @@ public final class RunDtos {
     ) {
     }
 
-    /** score 由服务端重算，不采信客户端上报值 */
-    public record FinishResp(int score, int bestScore, int totalRuns, List<String> newUnlocks) {
+    /** score 由服务端重算，不采信客户端上报值；rank=0 表示未上榜，totalPlayers 为已上榜人数 */
+    public record FinishResp(int score, int bestScore, int totalRuns, List<String> newUnlocks,
+                             int rank, int totalPlayers) {
     }
 }

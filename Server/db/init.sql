@@ -83,7 +83,20 @@ CREATE TABLE IF NOT EXISTS pair_codes (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='设备配对码';
 
 -- ------------------------------------------------------------
--- 6. 排行榜视图
+-- 6. 设备账号绑定（头显免密登录：按 device_id 找/建玩家）
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS device_accounts (
+  device_id     VARCHAR(64)     NOT NULL COMMENT '头显设备唯一标识',
+  player_id     BIGINT UNSIGNED NOT NULL,
+  created_at    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_login_at DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (device_id),
+  UNIQUE KEY uk_device_player (player_id),
+  CONSTRAINT fk_device_player FOREIGN KEY (player_id) REFERENCES players (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='设备账号绑定';
+
+-- ------------------------------------------------------------
+-- 7. 排行榜视图
 -- ------------------------------------------------------------
 CREATE OR REPLACE VIEW v_leaderboard AS
 SELECT p.id               AS player_id,

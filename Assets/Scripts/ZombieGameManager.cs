@@ -71,6 +71,10 @@ public class ZombieGameManager : MonoBehaviour
     float _hpAlert;
     bool _runActive;
     bool _chaining;      // 连锁放电执行中，用来挡住递归
+    // 线上结算（BackendClient 异步回调后追加到结算横幅）
+    bool _settleVictory;
+    bool _remoteReceived;
+    BackendClient.RemoteResult _remote;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Bootstrap()
@@ -117,7 +121,13 @@ public class ZombieGameManager : MonoBehaviour
         _choiceUI.OnOptionPicked = OnChoicePicked;
 
         BuildHud();
+        BackendClient.OnRunResult += OnRemoteResult;
         StartRun();
+    }
+
+    void OnDestroy()
+    {
+        BackendClient.OnRunResult -= OnRemoteResult;
     }
 
     void BuildHud()
@@ -172,7 +182,11 @@ public class ZombieGameManager : MonoBehaviour
 
         SetWeaponActive(_sword, true);
         SetWeaponActive(_rifle, true);
+        _remoteReceived = false;
+        _remote = default;
         BeginLoadout();
+        // 通知后端开一局（设备登录 + /api/runs/start，异步、失败静默）
+        BackendClient.OnRunStarted();
     }
 
     void BeginLoadout()
@@ -421,7 +435,8 @@ public class ZombieGameManager : MonoBehaviour
             _hud.text = "生命 " + Mathf.Max(0, Mathf.CeilToInt(_health)) + "/" + Mathf.CeilToInt(_maxHealth)
                       + "   第 " + Mathf.Min(_layer + 1, Layers.Length) + " 层/" + Layers.Length
                       + "\n分数 " + _score + "   弹药 " + ammo
-                      + "\n词条 " + Perks.TotalOwned + "   " + TimeText();
+                      + "\n词条 " + Perks.TotalOwned + "   " + TimeText()
+                      + "\n线上 " + (BackendClient.Online ? BackendClient.Username : "离线");
             // Weak damage cue: HP text fades from a soft red back to white.
             _hud.color = Color.Lerp(Color.white, new Color(1f, 0.42f, 0.38f), Mathf.Clamp01(_hpAlert));
         }
@@ -501,18 +516,74 @@ public class ZombieGameManager : MonoBehaviour
         _phase = Phase.Settle;
         _choiceUI.ClearNow();
 
+        _settleVictory = victory;
+        _remoteReceived = false;
+        _remote = default;
+
         if (_banner != null)
         {
-            _banner.text = (victory ? "通关" : "阵亡")
-                         + "\n分数 " + _score
-                         + (ZombieBuffs.ScoreMul > 1.001f
-                            ? "  (强化×" + ZombieBuffs.ScoreMul.ToString("F2") + ")"
-                            : "")
-                         + "\n第 " + Mathf.Min(_layer + 1, Layers.Length) + " 层 /" + Layers.Length
-                         + "\n击杀 " + _kills
-                         + "\n用时 " + TimeText()
-                         + "\n\n按任意键重开";
+            _banner.text = SettleText(victory);
             _banner.color = victory ? new Color(0.4f, 1f, 0.5f) : new Color(1f, 0.35f, 0.3f);
+        }
+
+        // 上报本局成绩（异步）：在线则结算后补上线上排名，离线则缓存待补传
+        if (BackendClient.Instance != null)
+            BackendClient.SubmitRun(Mathf.Min(_layer + 1, Layers.Length), _kills,
+                Mathf.FloorToInt(_runTime), Mathf.Max(0, Mathf.CeilToInt(_health)),
+                CollectPerkIds(), WeaponPathKey());
+    }
+
+    /// <summary>后端结算结果回来：仍是结算界面就刷新横幅。</summary>
+    void OnRemoteResult(BackendClient.RemoteResult r)
+    {
+        if (_phase != Phase.Settle) return;
+        _remote = r;
+        _remoteReceived = true;
+        if (_banner != null) _banner.text = SettleText(_settleVictory);
+    }
+
+    /// <summary>结算横幅文本：本地结算 + 线上排名（异步结果到达后追加）。</summary>
+    string SettleText(bool victory)
+    {
+        string text = (victory ? "通关" : "阵亡")
+            + "\n分数 " + _score
+            + (ZombieBuffs.ScoreMul > 1.001f
+                ? "  (强化×" + ZombieBuffs.ScoreMul.ToString("F2") + ")"
+                : "")
+            + "\n第 " + Mathf.Min(_layer + 1, Layers.Length) + " 层 /" + Layers.Length
+            + "\n击杀 " + _kills
+            + "\n用时 " + TimeText();
+        if (_remoteReceived)
+        {
+            if (_remote.ok)
+            {
+                text += "\n线上排名 #" + _remote.rank + " / 共 " + _remote.totalPlayers + " 人"
+                      + "\n最高分 " + _remote.bestScore;
+                if (!string.IsNullOrEmpty(BackendClient.TopLine))
+                    text += "\n" + BackendClient.TopLine;
+            }
+            else if (_remote.offline)
+            {
+                text += "\n离线模式 · 成绩已缓存";
+            }
+        }
+        return text + "\n\n按任意键重开";
+    }
+
+    string[] CollectPerkIds()
+    {
+        var list = new List<string>();
+        foreach (var id in Perks.Acquired) list.Add(id.ToString());
+        return list.ToArray();
+    }
+
+    string WeaponPathKey()
+    {
+        switch (_loadout)
+        {
+            case Loadout.SwordOnly: return "sword";
+            case Loadout.GunOnly: return "rifle";
+            default: return "both";
         }
     }
 }

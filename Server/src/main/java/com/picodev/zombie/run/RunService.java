@@ -18,11 +18,13 @@ import java.util.List;
 @Service
 public class RunService {
 
-    /** 难度曲线。放在服务端，客户端只能照单执行。 */
+    /** 难度曲线。放在服务端，客户端只能照单执行。与客户端 Layers 五层数值保持一致。 */
     private static final List<LayerConfig> LAYERS = List.of(
             new LayerConfig(1, 12, 0.55, 60, 0),
             new LayerConfig(2, 16, 0.75, 90, 0),
-            new LayerConfig(3, 8, 0.95, 200, 800)
+            new LayerConfig(3, 18, 0.85, 120, 0),
+            new LayerConfig(4, 16, 0.95, 170, 0),
+            new LayerConfig(5, 8, 1.05, 240, 0)
     );
 
     private static final int TIME_BUDGET_SECONDS = 600;
@@ -69,7 +71,9 @@ public class RunService {
         int totalKills = runDao.totalKills(playerId);
         List<String> newUnlocks = evaluateUnlocks(playerId, totalKills, req.depth());
 
-        return new FinishResp(score, runDao.bestScore(playerId), runDao.totalRuns(playerId), newUnlocks);
+        Integer rank = runDao.playerRank(playerId);
+        return new FinishResp(score, runDao.bestScore(playerId), runDao.totalRuns(playerId), newUnlocks,
+                rank == null ? 0 : rank, runDao.totalPlayers());
     }
 
     /**

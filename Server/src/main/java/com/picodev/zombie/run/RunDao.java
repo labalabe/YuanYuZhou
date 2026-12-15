@@ -1,5 +1,6 @@
 package com.picodev.zombie.run;
 
+import com.picodev.zombie.rank.RankDtos.LeaderboardEntry;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -8,6 +9,7 @@ import org.springframework.stereotype.Repository;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.sql.Timestamp;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -20,6 +22,10 @@ public class RunDao {
         public boolean isFinished() {
             return finishedAt != null;
         }
+    }
+
+    private record BoardRow(long playerId, String username, int bestScore,
+                            int totalRuns, int maxDepth, String lastPlayed) {
     }
 
     private final JdbcTemplate jdbc;
@@ -121,11 +127,60 @@ public class RunDao {
                 """, playerId, limit);
     }
 
-    public List<Map<String, Object>> leaderboard(int top) {
-        return jdbc.queryForList("""
-                SELECT player_id, username, best_score, total_runs, max_depth
+    /**
+     * 排行榜。显式 ORDER BY：视图里的 ORDER BY 在外层查询中不保证生效。
+     * rank 按 bestScore 降序、并列时先达成者在前。
+     */
+    public List<LeaderboardEntry> leaderboard(int top) {
+        List<BoardRow> rows = jdbc.query("""
+                SELECT player_id, username, best_score, total_runs, max_depth,
+                       DATE_FORMAT(last_played, '%Y-%m-%d %H:%i:%s') AS last_played
                   FROM v_leaderboard
+                 ORDER BY best_score DESC, last_played ASC, player_id ASC
                  LIMIT ?
-                """, top);
+                """,
+                (rs, i) -> new BoardRow(
+                        rs.getLong("player_id"),
+                        rs.getString("username"),
+                        rs.getInt("best_score"),
+                        rs.getInt("total_runs"),
+                        rs.getInt("max_depth"),
+                        rs.getString("last_played")),
+                top);
+        List<LeaderboardEntry> out = new ArrayList<>(rows.size());
+        for (int i = 0; i < rows.size(); i++) {
+            BoardRow r = rows.get(i);
+            out.add(new LeaderboardEntry(i + 1, r.playerId(), r.username(), r.bestScore(),
+                    r.totalRuns(), r.maxDepth(), r.lastPlayed()));
+        }
+        return out;
+    }
+
+    /** 我的名次（1 开始）。没有已完成对局时返回 null。 */
+    public Integer playerRank(long playerId) {
+        Integer best = jdbc.queryForObject("""
+                SELECT COALESCE(MAX(score), 0) FROM runs
+                 WHERE player_id = ? AND finished_at IS NOT NULL
+                """, Integer.class, playerId);
+        if (best == null || best <= 0) {
+            return null;
+        }
+        Integer rank = jdbc.queryForObject("""
+                SELECT COUNT(*) + 1 FROM (
+                    SELECT player_id, MAX(score) AS best
+                      FROM runs
+                     WHERE finished_at IS NOT NULL
+                     GROUP BY player_id
+                ) t WHERE t.best > ?
+                """, Integer.class, best);
+        return rank == null ? 1 : rank;
+    }
+
+    /** 已上榜（至少完成过一局）的玩家数 */
+    public int totalPlayers() {
+        Integer v = jdbc.queryForObject(
+                "SELECT COUNT(DISTINCT player_id) FROM runs WHERE finished_at IS NOT NULL",
+                Integer.class);
+        return v == null ? 0 : v;
     }
 }

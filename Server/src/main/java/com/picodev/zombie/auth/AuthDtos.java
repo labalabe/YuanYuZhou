@@ -29,6 +29,14 @@ public final class AuthDtos {
     public record AuthResp(String token, long playerId, String username) {
     }
 
+    /** 头显设备登录：只传设备唯一标识，首次自动建号 */
+    public record DeviceLoginReq(
+            @NotBlank(message = "deviceId 不能为空")
+            @Size(min = 8, max = 64, message = "deviceId 长度需在 8-64 位之间")
+            String deviceId
+    ) {
+    }
+
     /** 头显请求配对码时返回，deviceToken 由头显本地保存，用于后续轮询 */
     public record PairStartResp(String code, String deviceToken, int expiresInSeconds) {
     }
