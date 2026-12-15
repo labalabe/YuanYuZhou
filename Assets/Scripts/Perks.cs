@@ -223,10 +223,17 @@ public static class Perks
         }
     }
 
+    // 稀有度抽取权重：三档相同 → 每档约 1/3（概率几乎相同）。
+    // 想拉开稀有度差距，改这三个常量即可（例如 70 / 25 / 5）。
+    public const float WeightCommon = 1f;
+    public const float WeightRare   = 1f;
+    public const float WeightEpic   = 1f;
+
     /// <summary>
-    /// 按稀有度加权抽 3 个候选：普通 70 / 稀有 25 / 史诗 5。
-    /// 先定档位再档内取卡，否则普通卡数量多会把史诗概率稀释掉。
-    /// 第一格保底普通，避免三选一全废。
+    /// 按稀有度抽 3 个候选：普通 / 稀有 / 史诗三档权重相同，概率几乎相同。
+    /// 先定档位再档内取卡；某档不可用（武器体系过滤、进化互斥）或已抽空时，
+    /// 其余可用档按权重归一，不会退回全池把稀有度打乱。
+    /// 不再保底普通：否则第一格 100% 普通会让三档概率重新失衡。
     /// </summary>
     public static List<Def> RollChoices(int n, bool hasSword = true, bool hasGun = true)
     {
@@ -241,13 +248,6 @@ public static class Perks
         }
 
         var picked = new List<Def>();
-        var commons = pool.FindAll(d => d.Rarity == Rarity.Common);
-        if (commons.Count > 0)
-        {
-            var c = commons[Random.Range(0, commons.Count)];
-            picked.Add(c);
-            pool.Remove(c);
-        }
 
         while (picked.Count < n && pool.Count > 0)
         {
@@ -255,9 +255,9 @@ public static class Perks
             bool hasR = pool.Exists(d => d.Rarity == Rarity.Rare);
             bool hasE = pool.Exists(d => d.Rarity == Rarity.Epic);
 
-            float wc = hasC ? 70f : 0f;
-            float wr = hasR ? 25f : 0f;
-            float we = hasE ? 5f : 0f;
+            float wc = hasC ? WeightCommon : 0f;
+            float wr = hasR ? WeightRare : 0f;
+            float we = hasE ? WeightEpic : 0f;
             float r = Random.value * (wc + wr + we);
 
             Rarity want = r < we ? Rarity.Epic
