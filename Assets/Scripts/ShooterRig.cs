@@ -30,6 +30,7 @@ public class ShooterRig : MonoBehaviour
     public bool hideControllerModel = false;
 
     bool _turnLatch;
+    float _editorPitch;   // 编辑器/桌面：鼠标上下看的俯仰角（无 HMD 时使用）
     Transform _camT;
     Transform _offset;
 
@@ -159,6 +160,33 @@ public class ShooterRig : MonoBehaviour
             }
         }
 
+#if UNITY_EDITOR || UNITY_STANDALONE
+        // —— 编辑器 / 桌面键鼠模拟（没戴头显时用来测流程）——
+        // WASD 或方向键移动，Q / E 左右 30° 转向，按住鼠标右键拖动转视角。
+        float kx = 0f, kz = 0f;
+        if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) kz += 1f;
+        if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) kz -= 1f;
+        if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) kx += 1f;
+        if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) kx -= 1f;
+        if (kx != 0f || kz != 0f)
+        {
+            Vector3 kf = Camera != null ? Camera.transform.forward : transform.forward;
+            kf.y = 0f;
+            kf.Normalize();
+            Vector3 kr = Vector3.Cross(Vector3.up, kf);
+            Vector3 kdir = kf * kz + kr * kx;
+            if (kdir.sqrMagnitude > 1f) kdir.Normalize();
+            Body.Move(kdir * (moveSpeed * Perks.MoveSpeedMul * Perks.LoadoutMoveMul * Time.deltaTime));
+        }
+        if (Input.GetKeyDown(KeyCode.Q)) transform.Rotate(0f, -snapAngle, 0f);
+        if (Input.GetKeyDown(KeyCode.E)) transform.Rotate(0f, snapAngle, 0f);
+        if (Input.GetMouseButton(1))
+        {
+            transform.Rotate(0f, Input.GetAxis("Mouse X") * 2.2f, 0f);
+            _editorPitch = Mathf.Clamp(_editorPitch - Input.GetAxis("Mouse Y") * 2.2f, -70f, 70f);
+        }
+#endif
+
         // Keep the rig on the rolling terrain instead of walking through hills.
         var p = transform.position;
         float ground = ForestBuilder.TerrainHeight(p.x, p.z);
@@ -191,7 +219,13 @@ public class ShooterRig : MonoBehaviour
         {
             // No HMD (editor preview): hold a sensible standing pose.
             t.localPosition = fallback;
+#if UNITY_EDITOR || UNITY_STANDALONE
+            t.localRotation = node == XRNode.Head
+                ? Quaternion.Euler(_editorPitch, 0f, 0f)
+                : Quaternion.identity;
+#else
             t.localRotation = Quaternion.identity;
+#endif
         }
     }
 

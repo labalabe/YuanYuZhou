@@ -626,11 +626,21 @@ public class RifleWeapon : MonoBehaviour
         var right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
         if (!right.isValid)
         {
+#if UNITY_EDITOR || UNITY_STANDALONE
+            // 编辑器 / 桌面（无右手手柄）：F 或鼠标左键开火，右键瞄准，R 换弹
+            if (Input.GetKey(KeyCode.F) || Input.GetMouseButton(0)) Fire();
+            SetAim(Input.GetMouseButton(1));
+            if (!_reloading && _ammo < magazineSize && Input.GetKeyDown(KeyCode.R)) StartReload();
+#endif
             _noDeviceTime += Time.deltaTime;
             if (_noDeviceTime > 3f && !_warnedNoDevice)
             {
                 _warnedNoDevice = true;
+#if UNITY_EDITOR
+                Debug.Log("[Rifle] 编辑器无右手手柄：F / 鼠标左键开火，右键瞄准，R 换弹。");
+#else
                 Debug.LogWarning("[Rifle] no right-hand XR device found; trigger cannot be read.");
+#endif
             }
             return;
         }

@@ -211,10 +211,18 @@ public class SwordWeapon : MonoBehaviour
     {
         _cooldown -= Time.deltaTime;
         var left = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
-        if (!left.isValid) return;
-        // PICO firmware may expose the trigger as a bool usage or as an analog axis.
-        bool pressed = (left.TryGetFeatureValue(CommonUsages.triggerButton, out bool b) && b)
+        bool pressed = false;
+        if (left.isValid)
+        {
+            // PICO firmware may expose the trigger as a bool usage or as an analog axis.
+            pressed = (left.TryGetFeatureValue(CommonUsages.triggerButton, out bool b) && b)
                     || (left.TryGetFeatureValue(CommonUsages.trigger, out float f) && f >= 0.55f);
+        }
+#if UNITY_EDITOR || UNITY_STANDALONE
+        // 编辑器 / 桌面（无左手手柄）：空格 或 J 挥砍
+        if (!left.isValid && (Input.GetKey(KeyCode.Space) || Input.GetKey(KeyCode.J)))
+            pressed = true;
+#endif
         if (pressed && _cooldown <= 0f)
             Swing();
     }
