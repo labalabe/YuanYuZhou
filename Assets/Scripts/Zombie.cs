@@ -1,21 +1,23 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-/// <summary>僵尸类型。数值差异写在 Zombie.TypeInfo 里，外观用同一个 3D 模型按类型缩放/着色区分。</summary>
+/// <summary>僵尸类型。数值差异写在 Zombie.TypeInfo 里，每种类型有各自体型的 3D 模型。</summary>
 public enum ZombieType
 {
-    Ranger,      // 护林员：基准
-    Lumberjack,  // 伐木工：血厚、慢、个头大
-    Hiker,       // 背包客：脆、快、个头小
+    Ranger,      // 普通僵尸：基准，标准体型
+    Lumberjack,  // 大型僵尸：血厚、慢、个头大（壮硕模型）
+    Hiker,       // 小型灵活僵尸：脆、快、个头小（瘦小模型）
 }
 
 /// <summary>
 /// Small zombie: walks toward the player with a stepping gait, stops and detours
 /// around obstacles, attacks in melee, takes sword/gun damage.
 ///
-/// 外观用 3D 模型（Resources/Zombie/zombie_low_new + zombie_new_albedo 贴图）：
-/// 三种类型共用一个模型，按 HeightMul 缩放并做色调区分；模型没有骨骼，走路靠整体
-/// 上下起伏 + 左右摇摆来表现；旧 OBJ / 程序化分体模型保留为兜底。
+/// 外观用 3D 模型（Resources/Zombie/ 下三套模型 + 共用 zombie_new_albedo 贴图）：
+///   Ranger → zombie_low_new（标准体型）
+///   Lumberjack → zombie_big（高壮体型）
+///   Hiker → zombie_small（瘦小体型）
+/// 模型没有骨骼，走路靠整体上下起伏 + 左右摇摆来表现；旧 OBJ / 程序化分体模型保留为兜底。
 /// </summary>
 public class Zombie : MonoBehaviour
 {
@@ -49,20 +51,26 @@ public class Zombie : MonoBehaviour
 
     static readonly TypeStats[] TypeInfo =
     {
-        new TypeStats(1.00f, 1.00f, 1.00f),   // 护林员：基准
-        new TypeStats(1.70f, 0.85f, 1.14f),   // 伐木工：厚血慢速
-        new TypeStats(0.70f, 1.35f, 0.90f),   // 背包客：脆但快
+        new TypeStats(1.00f, 1.00f, 1.00f),   // 普通僵尸：基准
+        new TypeStats(1.70f, 0.85f, 1.30f),   // 大型僵尸：厚血慢速、高壮
+        new TypeStats(0.70f, 1.35f, 0.85f),   // 小型灵活僵尸：脆但快、瘦小
     };
 
-    const float ModelHeight = 1.9f;          // 新模型原始身高（m），按 targetHeight 归一化缩放
+    const float ModelHeight = 1.9f;          // 模型原始身高（m），按 targetHeight 归一化缩放
     static readonly Color[] TypeTint =
     {
-        Color.white,                          // 护林员：原色
-        new Color(0.90f, 0.78f, 0.64f),       // 伐木工：偏暗暖色
-        new Color(0.86f, 0.96f, 0.84f),       // 背包客：偏浅绿
+        Color.white,                          // 普通僵尸：原色
+        new Color(0.95f, 0.88f, 0.80f),       // 大型僵尸：略偏暗暖
+        new Color(0.90f, 0.98f, 0.88f),       // 小型灵活僵尸：略偏浅绿
     };
 
-    static GameObject _newModelPrefab;
+    static readonly string[] TypeModelPath =
+    {
+        "Zombie/zombie_low_new",
+        "Zombie/zombie_big",
+        "Zombie/zombie_small",
+    };
+    static GameObject[] _typeModelPrefabs;
     static GameObject _oldModelPrefab;
     static Material[] _typeMats;
     static bool _modelChecked;
@@ -139,8 +147,20 @@ public class Zombie : MonoBehaviour
     {
         if (_modelChecked) return;
         _modelChecked = true;
-        _newModelPrefab = Resources.Load<GameObject>("Zombie/zombie_low_new");
-        if (_newModelPrefab == null)
+        _typeModelPrefabs = new GameObject[3];
+        for (int i = 0; i < 3; i++)
+        {
+            _typeModelPrefabs[i] = Resources.Load<GameObject>(TypeModelPath[i]);
+            if (_typeModelPrefabs[i] == null)
+                Debug.LogWarning("[Zombie] model not found at Resources/" + TypeModelPath[i]);
+        }
+        // 某类型模型缺失时用普通僵尸模型顶替
+        if (_typeModelPrefabs[0] != null)
+        {
+            for (int i = 1; i < 3; i++)
+                if (_typeModelPrefabs[i] == null) _typeModelPrefabs[i] = _typeModelPrefabs[0];
+        }
+        else
         {
             _oldModelPrefab = Resources.Load<GameObject>("Zombie/zombie_low");
             Debug.LogWarning("[Zombie] model not found at Resources/Zombie/zombie_low_new, using fallback.");
@@ -165,13 +185,16 @@ public class Zombie : MonoBehaviour
     }
 
     /// <summary>
-    /// 3D 模型外观：优先用新模型（减面后 6000 面 + 漫反射贴图），按类型身高缩放和色调区分。
+    /// 3D 模型外观：按类型选模型（普通=zombie_low_new / 大型=zombie_big / 小型=zombie_small），
+    /// 共用漫反射贴图，按类型身高缩放和色调区分。
     /// 返回 false 表示没有可用模型，交给程序化分体兜底。
     /// </summary>
     bool BuildModelVisual(ZombieType type)
     {
         EnsureModel();
-        if (_newModelPrefab != null)
+        int ti = Mathf.Clamp((int)type, 0, 2);
+        var prefab = _typeModelPrefabs != null ? _typeModelPrefabs[ti] : null;
+        if (prefab != null)
         {
             if (_modelRoot != null)
             {
@@ -180,11 +203,11 @@ public class Zombie : MonoBehaviour
                 RuntimeUtil.Kill(_modelRoot.gameObject);
             }
 
-            var inst = Instantiate(_newModelPrefab, transform);
+            var inst = Instantiate(prefab, transform);
             inst.name = "Zombie Model";
             inst.transform.localPosition = Vector3.zero;
             inst.transform.localRotation = Quaternion.identity;
-            float h = targetHeight * TypeInfo[(int)type].HeightMul;
+            float h = targetHeight * TypeInfo[ti].HeightMul;
             inst.transform.localScale = Vector3.one * (h / ModelHeight);
 
             var mat = TypeMaterial(type);
