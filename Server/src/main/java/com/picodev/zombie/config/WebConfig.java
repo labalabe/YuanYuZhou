@@ -7,7 +7,8 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
  * 公开路径：/api/auth/**（注册、登录、设备登录、配对申请、配对轮询）、
- * /api/leaderboard、/api/health；其余 /api/** 需要 JWT。
+ * /api/leaderboard、/api/leaderboard/player、/api/stats/overview、/api/health；
+ * 其余 /api/** 需要 JWT。
  */
 @Configuration
 public class WebConfig implements WebMvcConfigurer {
@@ -25,6 +26,8 @@ public class WebConfig implements WebMvcConfigurer {
                 .excludePathPatterns(
                         "/api/auth/**",
                         "/api/leaderboard",
+                        "/api/leaderboard/player",
+                        "/api/stats/overview",
                         "/api/health"
                 );
     }

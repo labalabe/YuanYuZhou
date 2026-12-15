@@ -1,8 +1,11 @@
 package com.picodev.zombie.rank;
 
+import com.picodev.zombie.common.ApiException;
 import com.picodev.zombie.config.AuthInterceptor;
 import com.picodev.zombie.rank.RankDtos.LeaderboardEntry;
 import com.picodev.zombie.rank.RankDtos.MyRank;
+import com.picodev.zombie.rank.RankDtos.Overview;
+import com.picodev.zombie.rank.RankDtos.PlayerCard;
 import com.picodev.zombie.run.RunDao;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
@@ -27,6 +30,23 @@ public class RankController {
     public List<LeaderboardEntry> leaderboard(@RequestParam(defaultValue = "20") int top) {
         int limit = Math.max(1, Math.min(100, top));
         return runDao.leaderboard(limit);
+    }
+
+    /** 公开接口：按玩家名查排名卡片（网页端“查我的排名”用，无需登录） */
+    @GetMapping("/api/leaderboard/player")
+    public PlayerCard playerCard(@RequestParam("name") String name) {
+        String n = name == null ? "" : name.trim();
+        if (n.isEmpty()) {
+            throw ApiException.badRequest("玩家名不能为空");
+        }
+        return runDao.playerCard(n)
+                .orElseThrow(() -> ApiException.notFound("未找到该玩家，可能还没有完成过对局"));
+    }
+
+    /** 公开接口：网页看板汇总数据（累计指标、层数/流派分布、最近对局） */
+    @GetMapping("/api/stats/overview")
+    public Overview overview() {
+        return runDao.overview(10);
     }
 
     /** 我的排名（需登录）：rank=0 表示未上榜 */

@@ -1,6 +1,11 @@
 package com.picodev.zombie.run;
 
+import com.picodev.zombie.rank.RankDtos.DepthCount;
 import com.picodev.zombie.rank.RankDtos.LeaderboardEntry;
+import com.picodev.zombie.rank.RankDtos.Overview;
+import com.picodev.zombie.rank.RankDtos.PlayerCard;
+import com.picodev.zombie.rank.RankDtos.RecentRun;
+import com.picodev.zombie.rank.RankDtos.WeaponCount;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -182,5 +187,115 @@ public class RunDao {
                 "SELECT COUNT(DISTINCT player_id) FROM runs WHERE finished_at IS NOT NULL",
                 Integer.class);
         return v == null ? 0 : v;
+    }
+
+    /**
+     * 按玩家名查排名卡片（网页端公开查询）。
+     * 名次算法与 {@link #leaderboard(int)} 的排序一致：最高分降序，并列时先达成者在前。
+     */
+    public Optional<PlayerCard> playerCard(String username) {
+        List<PlayerCard> rows = jdbc.query("""
+                SELECT t.rk, t.username, t.best_score, t.total_runs, t.max_depth, t.last_played
+                  FROM (
+                    SELECT v.username,
+                           v.best_score,
+                           v.total_runs,
+                           v.max_depth,
+                           DATE_FORMAT(v.last_played, '%Y-%m-%d %H:%i:%s') AS last_played,
+                           (SELECT COUNT(*) + 1
+                              FROM v_leaderboard o
+                             WHERE o.best_score > v.best_score
+                                OR (o.best_score = v.best_score
+                                    AND (o.last_played < v.last_played
+                                         OR (o.last_played = v.last_played
+                                             AND o.player_id < v.player_id)))) AS rk
+                      FROM v_leaderboard v
+                  ) t
+                 WHERE t.username = ?
+                """,
+                (rs, i) -> new PlayerCard(
+                        rs.getInt("rk"),
+                        rs.getString("username"),
+                        rs.getInt("best_score"),
+                        rs.getInt("total_runs"),
+                        rs.getInt("max_depth"),
+                        rs.getString("last_played")),
+                username);
+        return rows.stream().findFirst();
+    }
+
+    /** 网页看板概览：累计指标 + 结束层数分布 + 武器流派分布 + 最近对局。 */
+    public Overview overview(int recentLimit) {
+        Map<String, Object> agg = jdbc.queryForMap("""
+                SELECT COUNT(DISTINCT player_id) AS players,
+                       COUNT(*) AS total_runs,
+                       COALESCE(SUM(kills), 0) AS total_kills,
+                       COALESCE(MAX(score), 0) AS top_score,
+                       COALESCE(ROUND(AVG(score)), 0) AS avg_score,
+                       COALESCE(ROUND(AVG(duration_s)), 0) AS avg_duration_s
+                  FROM runs
+                 WHERE finished_at IS NOT NULL
+                """);
+
+        int[] depths = new int[5];
+        jdbc.query("""
+                SELECT depth, COUNT(*) AS runs
+                  FROM runs
+                 WHERE finished_at IS NOT NULL
+                 GROUP BY depth
+                """, rs -> {
+            int d = rs.getInt("depth");
+            if (d >= 1 && d <= depths.length) {
+                depths[d - 1] = rs.getInt("runs");
+            }
+        });
+        List<DepthCount> depthCounts = new ArrayList<>(depths.length);
+        for (int d = 1; d <= depths.length; d++) {
+            depthCounts.add(new DepthCount(d, depths[d - 1]));
+        }
+
+        List<WeaponCount> weaponCounts = jdbc.query("""
+                SELECT COALESCE(b.weapon_path, 'both') AS path, COUNT(*) AS runs
+                  FROM runs r
+                  LEFT JOIN run_builds b ON b.run_id = r.id
+                 WHERE r.finished_at IS NOT NULL
+                 GROUP BY COALESCE(b.weapon_path, 'both')
+                 ORDER BY runs DESC, path ASC
+                """,
+                (rs, i) -> new WeaponCount(rs.getString("path"), rs.getInt("runs")));
+
+        List<RecentRun> recent = jdbc.query("""
+                SELECT r.id, p.username, r.score, r.depth, r.kills, r.duration_s,
+                       DATE_FORMAT(r.finished_at, '%Y-%m-%d %H:%i:%s') AS finished_at
+                  FROM runs r
+                  JOIN players p ON p.id = r.player_id
+                 WHERE r.finished_at IS NOT NULL
+                 ORDER BY r.finished_at DESC, r.id DESC
+                 LIMIT ?
+                """,
+                (rs, i) -> new RecentRun(
+                        rs.getLong("id"),
+                        rs.getString("username"),
+                        rs.getInt("score"),
+                        rs.getInt("depth"),
+                        rs.getInt("kills"),
+                        rs.getInt("duration_s"),
+                        rs.getString("finished_at")),
+                Math.max(1, Math.min(50, recentLimit)));
+
+        return new Overview(
+                intOf(agg.get("players")),
+                intOf(agg.get("total_runs")),
+                intOf(agg.get("total_kills")),
+                intOf(agg.get("top_score")),
+                intOf(agg.get("avg_score")),
+                intOf(agg.get("avg_duration_s")),
+                depthCounts,
+                weaponCounts,
+                recent);
+    }
+
+    private static int intOf(Object value) {
+        return value instanceof Number n ? n.intValue() : 0;
     }
 }
