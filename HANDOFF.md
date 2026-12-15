@@ -4,6 +4,7 @@
 > **生成时间**：2026-12-15 15:21（GMT+8）
 > **同源副本**：`E:/unityhud/ZombieForestVR/HANDOFF.md`（随仓库走，便于下个 Agent 拉仓库即见）
 > **信息优先级**：本文件 > `.workbuddy/memory/2026-12-15.md` > `README.md` > PRD。若冲突，以**实测数据**为准。
+> **计数说明**：提交数/文件数是快照值，此后每次提交都会递增；以 `git rev-list --count HEAD` 与 `git ls-files | wc -l` 实测为准。PRD / PPT 中的 Git 数字为汇报快照，不随文档类提交逐次刷新。
 
 ---
 
@@ -11,7 +12,7 @@
 
 - 项目是 **PICO Neo 3 上的 Unity VR Roguelike 打僵尸小游戏**，同时是课程大作业，需要交付 **汇报 PPT + PRD + 可运行 APK**。
 - **工作副本固定在 `E:\unityhud\ZombieForestVR`**（纯英文路径，Android 打包硬性要求）。原目录 `E:\unityhud\大作业1` 只作备份，**不要在那里改代码**。
-- 代码在 `main` 分支 `6594adf`，已推到 `github.com/labalabe/YuanYuZhou`。最近一次大改是「**扩到五层 + 僵尸强化牌两步选**」。
+- 代码在 `main` 分支 `4baf465`，已推到 `github.com/labalabe/YuanYuZhou`。最近一次大改是「**扩到五层 + 僵尸强化牌两步选**」。
 - **新 APK 已于 15:20:50 构建完成**（含五层改动），但**还没装进 Pico 3** —— 因为 `adb devices` 目前为空。这是当前最直接的未完成任务。
 - 汇报 PPT（15 页）、PRD v1.1、STORY 已于 15:16 全量同步到最新状态，过时表述已清零。
 - Docker 后端与数据库容器**正在运行**（`Up 2 hours`），`GET /api/leaderboard` 返回 200。
@@ -22,9 +23,9 @@
 
 | 项 | 实测值 |
 |---|---|
-| Git HEAD | `6594adf feat: 扩到 5 层；僵尸强化牌改为一层结束后先选词条再单独选（8 张、每次 3 选 1，新增攻速词条）` |
-| 提交数 / 受控文件 / 仓库体积 | 15 次 / 1497 个 / `.git` 97 MB |
-| 工作树 | **有 1 处未提交改动**：`ProjectSettings/ProjectSettings.asset`（`preloadedAssets` 增加 PXR_Settings 两项，构建必需） |
+| Git HEAD | `4baf465 docs: 新增项目交接上下文文档；同步 ConfigurePico 写入的 PXR preloadedAssets`（上一提交 `6594adf` 为五层扩展） |
+| 提交数 / 受控文件 / 仓库体积 | 16 次 / 1498 个 / `.git` 97 MB |
+| 工作树 | **干净**（`ProjectSettings.asset` 的 preloadedAssets 改动已随 `4baf465` 提交） |
 | 远端 | `github.com/labalabe/YuanYuZhou`（main，SSH over 443） |
 | APK | `Builds/Android/ZombieForestVR.apk`，36,626,452 B（约 35 MB），**2026-12-15 15:20:50** 生成，含五层改动 |
 | Unity | 2022.3.62f1c1，`E:\unity\Editor\Unity.exe`；GUI 实例**正开着**该项目；`isPlaying=false`、`isCompiling=false`、目标 `Android`、后端 `IL2CPP` |
@@ -333,10 +334,10 @@ slidep lint --visual 尸潮森林VR_小组汇报.pptx
   5. 设备出现后执行 `adb install -r <apk>`，再 `adb shell pm list packages | grep com.picodev.zombieforest` 验证。
 - 装机后注意：不戴头显时系统 `FEAT_SINGLE3D kill vr app` 会回收 3D 层（看似闪退）；`adb screencap` 抓不到 VR 画面。
 
-### P1 —— 收尾提交
+### P1 —— 收尾提交（已完成）
 
-- `ProjectSettings/ProjectSettings.asset` 未提交（`preloadedAssets` 增加 PXR_Settings 两项，构建必需），建议提交，避免下个 Agent 拉仓库后打包缺配置。
-- 本文件在 `E:/unityhud/ZombieForestVR/HANDOFF.md` 的同源副本也需一并提交或明确标注为本地文档。
+- `4baf465` 已提交并推送：`HANDOFF.md` 同源副本 + `ProjectSettings/ProjectSettings.asset`（PXR preloadedAssets，打包必需）。
+- 工作树干净，下个 Agent 拉仓库即带完整交接文档与可用 XR 配置。
 
 ### P2 —— 项目本身未完项（PRD §12 / PPT 第 14 页）
 
