@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-/// <summary>僵尸类型。数值差异写在 Zombie.TypeInfo 里，外观用各自的设定图。</summary>
+/// <summary>僵尸类型。数值差异写在 Zombie.TypeInfo 里，外观用同一个 3D 模型按类型缩放/着色区分。</summary>
 public enum ZombieType
 {
     Ranger,      // 护林员：基准
@@ -13,8 +13,9 @@ public enum ZombieType
 /// Small zombie: walks toward the player with a stepping gait, stops and detours
 /// around obstacles, attacks in melee, takes sword/gun damage.
 ///
-/// 外观用设定图做的十字面片（Resources/ZombieTypes），三种类型各一张。
-/// 面片没有骨骼，走路靠整体上下起伏 + 左右摇摆来表现；程序化分体模型保留为兜底。
+/// 外观用 3D 模型（Resources/Zombie/zombie_low_new + zombie_new_albedo 贴图）：
+/// 三种类型共用一个模型，按 HeightMul 缩放并做色调区分；模型没有骨骼，走路靠整体
+/// 上下起伏 + 左右摇摆来表现；旧 OBJ / 程序化分体模型保留为兜底。
 /// </summary>
 public class Zombie : MonoBehaviour
 {
@@ -53,15 +54,17 @@ public class Zombie : MonoBehaviour
         new TypeStats(0.70f, 1.35f, 0.90f),   // 背包客：脆但快
     };
 
-    static readonly string[] TypeTexturePath =
+    const float ModelHeight = 1.9f;          // 新模型原始身高（m），按 targetHeight 归一化缩放
+    static readonly Color[] TypeTint =
     {
-        "ZombieTypes/zombie_ranger",
-        "ZombieTypes/zombie_lumberjack",
-        "ZombieTypes/zombie_hiker",
+        Color.white,                          // 护林员：原色
+        new Color(0.90f, 0.78f, 0.64f),       // 伐木工：偏暗暖色
+        new Color(0.86f, 0.96f, 0.84f),       // 背包客：偏浅绿
     };
-    static readonly Texture2D[] TypeTex = new Texture2D[3];
 
-    static GameObject _modelPrefab;
+    static GameObject _newModelPrefab;
+    static GameObject _oldModelPrefab;
+    static Material[] _typeMats;
     static bool _modelChecked;
 
     Transform _player;
@@ -82,9 +85,6 @@ public class Zombie : MonoBehaviour
     Transform _legL, _legR, _armL, _armR, _torso;
     // Imported mesh root, bobbed and rolled to fake a walking gait.
     Transform _modelRoot;
-    Transform _cardPivot;      // 卡片本体，负责走路起伏
-    Transform _billboardTarget;
-    bool _cardVisual;      // 当前用的是面片外观（面片不能套白色受击闪白材质）
     float _walkPhase;
     float _walkAmp = 34f;
 
@@ -119,72 +119,106 @@ public class Zombie : MonoBehaviour
     void Awake()
     {
         BuildVisual();
-        // 面片外观不做白色闪白（换成不透明材质会把整片 quad 填白）
-        if (!_cardVisual)
+        CaptureRenderers();
+    }
+
+    /// <summary>记录外观 renderer 与原始材质，供受击闪白后精确还原。</summary>
+    void CaptureRenderers()
+    {
+        _renderers = GetComponentsInChildren<Renderer>();
+        // Snapshot the original materials (per renderer, may be multi-submesh) so
+        // the hit flash can be undone exactly.
+        _origMaterials = new Material[_renderers.Length][];
+        for (int i = 0; i < _renderers.Length; i++)
+            _origMaterials[i] = _renderers[i].sharedMaterials;
+    }
+
+    // ---- 3D 模型外观 ---------------------------------------------------------
+
+    static void EnsureModel()
+    {
+        if (_modelChecked) return;
+        _modelChecked = true;
+        _newModelPrefab = Resources.Load<GameObject>("Zombie/zombie_low_new");
+        if (_newModelPrefab == null)
         {
-            _renderers = GetComponentsInChildren<Renderer>();
-            // Snapshot the original materials (per renderer, may be multi-submesh) so
-            // the hit flash can be undone exactly.
-            _origMaterials = new Material[_renderers.Length][];
-            for (int i = 0; i < _renderers.Length; i++)
-                _origMaterials[i] = _renderers[i].sharedMaterials;
+            _oldModelPrefab = Resources.Load<GameObject>("Zombie/zombie_low");
+            Debug.LogWarning("[Zombie] model not found at Resources/Zombie/zombie_low_new, using fallback.");
         }
     }
 
-    // ---- 设定图面片外观 -----------------------------------------------------
-
-    static Texture2D TypeTexture(ZombieType t)
+    /// <summary>按类型取材质：共用一张漫反射贴图，用 color 微调色调区分三种僵尸。</summary>
+    static Material TypeMaterial(ZombieType type)
     {
-        int i = (int)t;
-        if (i < 0 || i >= TypeTex.Length) return null;
-        if (TypeTex[i] == null)
-            TypeTex[i] = Resources.Load<Texture2D>(TypeTexturePath[i]);
-        return TypeTex[i];
+        int i = Mathf.Clamp((int)type, 0, 2);
+        if (_typeMats == null) _typeMats = new Material[3];
+        if (_typeMats[i] != null) return _typeMats[i];
+
+        var tex = Resources.Load<Texture2D>("Zombie/zombie_new_albedo");
+        var mat = new Material(Shader.Find("Standard"));
+        mat.mainTexture = tex;
+        mat.color = TypeTint[i];
+        mat.SetFloat("_Glossiness", 0.12f);
+        mat.SetFloat("_Metallic", 0f);
+        _typeMats[i] = mat;
+        return mat;
     }
 
     /// <summary>
-    /// 用设定图做十字面片。返回 false 表示该类型没有贴图，交给 OBJ / 程序化兜底。
-    /// 面片高度按类型身高缩放，pivot 在脚底。
+    /// 3D 模型外观：优先用新模型（减面后 6000 面 + 漫反射贴图），按类型身高缩放和色调区分。
+    /// 返回 false 表示没有可用模型，交给程序化分体兜底。
     /// </summary>
-    bool BuildCardVisual(ZombieType type)
+    bool BuildModelVisual(ZombieType type)
     {
-        var tex = TypeTexture(type);
-        if (tex == null) return false;
+        EnsureModel();
+        if (_newModelPrefab != null)
+        {
+            if (_modelRoot != null)
+            {
+                // 先摘出层级，避免旧模型在本帧 Destroy 前被 CaptureRenderers 抓到
+                _modelRoot.SetParent(null, false);
+                RuntimeUtil.Kill(_modelRoot.gameObject);
+            }
 
-        if (_modelRoot != null) RuntimeUtil.Kill(_modelRoot.gameObject);
+            var inst = Instantiate(_newModelPrefab, transform);
+            inst.name = "Zombie Model";
+            inst.transform.localPosition = Vector3.zero;
+            inst.transform.localRotation = Quaternion.identity;
+            float h = targetHeight * TypeInfo[(int)type].HeightMul;
+            inst.transform.localScale = Vector3.one * (h / ModelHeight);
 
-        float h = targetHeight * TypeInfo[(int)type].HeightMul;
-        var go = new GameObject("Zombie Card");
-        go.transform.SetParent(transform, false);
-        go.transform.localPosition = Vector3.zero;
-        go.transform.localRotation = Quaternion.identity;
-        go.transform.localScale = Vector3.one * h;
+            var mat = TypeMaterial(type);
+            foreach (var r in inst.GetComponentsInChildren<Renderer>())
+                r.sharedMaterial = mat;
 
-        _modelRoot = go.transform;
+            _modelRoot = inst.transform;
+            CaptureRenderers();
+            return true;
+        }
 
-        // 卡片挂在 pivot 上，pivot 负责走路起伏，root 只负责朝向玩家
-        var pivot = new GameObject("Pivot");
-        pivot.transform.SetParent(go.transform, false);
-        pivot.AddComponent<MeshFilter>().sharedMesh = Foliage.CardFacing(tex);
-        _cardPivot = pivot.transform;
-
-        var mr = pivot.AddComponent<MeshRenderer>();
-        mr.sharedMaterial = Foliage.Cutout(tex);
-        mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        mr.receiveShadows = false;
-
-        _cardVisual = true;
-        return true;
-    }
-
-    /// <summary>面片始终绕 Y 轴朝向玩家——敌人是"正面示人"的精灵，绕圈看也不会变薄。</summary>
-    public void Billboard()
-    {
-        if (!_cardVisual || _modelRoot == null || _billboardTarget == null) return;
-        Vector3 dir = _billboardTarget.position - transform.position;
-        dir.y = 0f;
-        if (dir.sqrMagnitude < 0.01f) return;
-        _modelRoot.rotation = Quaternion.LookRotation(dir);
+        // 旧 OBJ（无贴图、双色蒙皮）兜底
+        if (useImportedModel && _oldModelPrefab != null)
+        {
+            if (_modelRoot != null)
+            {
+                _modelRoot.SetParent(null, false);
+                RuntimeUtil.Kill(_modelRoot.gameObject);
+            }
+            var inst = Instantiate(_oldModelPrefab, transform);
+            inst.name = "Zombie Model";
+            inst.transform.localPosition = Vector3.zero;
+            inst.transform.localRotation = Quaternion.identity;
+            inst.transform.localScale = Vector3.one * (targetHeight / 0.2527f);
+            _modelRoot = inst.transform;
+            if (!ApplyTwoTone(inst))
+            {
+                foreach (var r in inst.GetComponentsInChildren<Renderer>())
+                    r.sharedMaterial = _sharedSkin;
+            }
+            CaptureRenderers();
+            return true;
+        }
+        return false;
     }
 
     /// <summary>命中盒按类型身高缩放，否则小个子僵尸的"头"会飘在头顶上。</summary>
@@ -208,15 +242,6 @@ public class Zombie : MonoBehaviour
         }
     }
 
-    static void EnsureModel()
-    {
-        if (_modelChecked) return;
-        _modelChecked = true;
-        _modelPrefab = Resources.Load<GameObject>("Zombie/zombie_low");
-        if (_modelPrefab == null)
-            Debug.LogWarning("[Zombie] model not found at Resources/Zombie/zombie_low, using primitive fallback.");
-    }
-
     static GameObject Part(string name, PrimitiveType type, Transform parent,
                             Vector3 localPos, Vector3 localScale, Material mat)
     {
@@ -236,25 +261,8 @@ public class Zombie : MonoBehaviour
         _sharedSkin = _skinMat;
         _sharedSuit = _suitMat;
 
-        // 优先用设定图做面片；没有贴图才退回 OBJ / 程序化分体
-        if (!BuildCardVisual(Type))
-        {
-            if (useImportedModel) EnsureModel();
-            if (useImportedModel && _modelPrefab != null)
-            {
-            var inst = Instantiate(_modelPrefab, transform);
-            inst.name = "Zombie Model";
-            inst.transform.localPosition = Vector3.zero;
-            inst.transform.localRotation = Quaternion.identity;
-            inst.transform.localScale = Vector3.one * (targetHeight / 0.2527f);
-            _modelRoot = inst.transform;
-            if (!ApplyTwoTone(inst))
-            {
-                foreach (var r in inst.GetComponentsInChildren<Renderer>())
-                    r.sharedMaterial = _sharedSkin;
-            }
-        }
-        else
+        // 优先用 3D 模型（带贴图）；没有模型才退回程序化分体
+        if (!BuildModelVisual(Type))
         {
             // ---- articulated PvZ-style zombie, ~1.2 m tall ----
             _torso = new GameObject("Body").transform;
@@ -300,7 +308,6 @@ public class Zombie : MonoBehaviour
             Part("ArmMeshR", PrimitiveType.Capsule, _armR,
                  new Vector3(0f, -0.22f, 0f), new Vector3(0.11f, 0.22f, 0.11f), _sharedSuit);
         }
-        }   // 结束 if (!BuildCardVisual)
 
         // Separate head collider enables headshot detection.
         var headGo = new GameObject("Head Hitbox");
@@ -407,13 +414,11 @@ public class Zombie : MonoBehaviour
         _detouring = false;
         _stopTimer = 0f;
 
-        _billboardTarget = player;
-
-        // 对象池复用：类型变了就换一张贴图
+        // 对象池复用：类型变了就换模型（缩放 / 色调按类型区分）
         if (type != Type || _modelRoot == null)
         {
             Type = type;
-            BuildCardVisual(type);
+            BuildModelVisual(type);
         }
         ApplyHitboxScale(st.HeightMul);
 
@@ -462,7 +467,6 @@ public class Zombie : MonoBehaviour
             }
         }
         AnimateWalk(moveDir.sqrMagnitude > 0.001f);
-        Billboard();
 
         _attackTimer -= Time.deltaTime;
         if (dist < 1.35f && _attackTimer <= 0f)
@@ -520,16 +524,6 @@ public class Zombie : MonoBehaviour
     /// that reads as weight shifting from one foot to the other.
     void AnimateWalk(bool walking)
     {
-        if (_cardPivot != null)
-        {
-            // 卡片：脚下起伏 + 左右摇摆，读起来像蹒跚走路
-            if (walking) _walkPhase += (_speed * 3.6f + 1.2f) * Time.deltaTime;
-            float cs = walking ? Mathf.Sin(_walkPhase) : 0f;
-            _cardPivot.localPosition = new Vector3(0f, walking ? Mathf.Abs(cs) * 0.035f : 0f, 0f);
-            _cardPivot.localRotation = Quaternion.Euler(0f, 0f, walking ? cs * 4.5f : 0f);
-            return;
-        }
-
         if (_modelRoot != null)
         {
             if (walking) _walkPhase += (_speed * 3.6f + 1.2f) * Time.deltaTime;

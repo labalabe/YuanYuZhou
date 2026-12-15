@@ -28,7 +28,7 @@ public static class ZombiePreview
         key.color = new Color(1f, 0.95f, 0.84f);
         keyGo.transform.rotation = Quaternion.Euler(48f, -35f, 0f);
 
-        // 相机先建好：僵尸卡片要朝向它（游戏里朝向玩家头显）
+        // 相机先建好
         var camGo = new GameObject("Cam");
         camGo.tag = "MainCamera";
         var cam = camGo.AddComponent<Camera>();
@@ -47,8 +47,10 @@ public static class ZombiePreview
             z.Init(null, cam.transform, 1f, 60f, new Vector3((i - 1) * 0.95f, 0f, 0f), types[i]);
             zombies[i] = z;
         }
-        // 编辑模式下 Update 不跑，手动朝向一次
-        for (int i = 0; i < zombies.Length; i++) zombies[i].Billboard();
+        // 编辑模式下 Update 不跑，手动让 3D 模型正面（+Z）朝向相机
+        for (int i = 0; i < zombies.Length; i++)
+            zombies[i].transform.LookAt(new Vector3(cam.transform.position.x,
+                zombies[i].transform.position.y, cam.transform.position.z));
 
         var b = ComputeBounds();
         cam.orthographicSize = Mathf.Max(b.extents.y * 1.25f, b.extents.x / ((float)W / H) * 1.15f);
@@ -63,7 +65,7 @@ public static class ZombiePreview
         tex.Apply();
         RenderTexture.active = null;
 
-        var path = "E:/neat/hands_src/zombie_preview.png";
+        var path = "E:/unityhud/ZombieForestVR/Builds/Preview/zombie_types_3d.png";
         File.WriteAllBytes(path, tex.EncodeToPNG());
         Debug.Log("[ZombiePreview] saved " + path);
     }
