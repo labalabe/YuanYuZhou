@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.XR;
 
 /// <summary>
 /// 营地/开局选择：三张悬浮卡牌。
@@ -42,6 +43,7 @@ public class PerkChoiceUI : MonoBehaviour
     int _pickedIndex = -1;
     int _hoverIndex = -1;
     float _elapsed;
+    bool _confirmLatch;
 
     public bool IsActive { get { return _active; } }
 
@@ -71,6 +73,8 @@ public class PerkChoiceUI : MonoBehaviour
         Clear();
         _active = true;
         _elapsed = 0f;
+        // 弹卡时若扳机仍按着，不算"按下"——必须松开再按才会选中下一张
+        _confirmLatch = ConfirmHeld();
 
         Vector3 headPos = Head != null ? Head.position : transform.position;
         Vector3 fwd = Head != null ? Head.forward : Vector3.forward;
@@ -248,28 +252,113 @@ public class PerkChoiceUI : MonoBehaviour
             return;
         }
 
-        // 键鼠：悬停高亮 + 左键点选
+        // 扳机上升沿每帧只采样一次（按住不连选）
+        bool confirmDown = ConfirmDown();
+
+        // 键鼠：悬停高亮 + 左键点选（仅编辑器 / 桌面）。
+        // 真机不能走 Input.mousePosition 那条路——Android 上它不可靠，
+        // 一旦射线碰巧打到卡牌就会吞掉手柄输入，所以用编译条件隔离。
+#if UNITY_EDITOR || UNITY_STANDALONE
         if (TryMouse(out int mouseIndex, out bool mouseDown))
         {
             SetHover(mouseIndex);
             if (mouseDown) { Pick(mouseIndex); return; }
         }
         else
+#endif
         {
-            // VR：手靠近高亮，碰到即抓
-            int best = -1;
-            float bestDist = float.MaxValue;
+            // VR 手柄：射线指向哪张就高亮哪张，扣扳机 / 按 A·X 选中；
+            // 没指到卡牌时退回「伸手够到卡牌直接抓」的老交互。
+            int rayIndex;
+            float rayDist;
+            bool hasRay = TryHandRay(out rayIndex, out rayDist);
+
+            int nearIndex = -1;
+            float nearDist = float.MaxValue;
             for (int i = 0; i < _cards.Count; i++)
             {
                 float d = HandDistance(_cards[i].transform.position);
-                if (d < bestDist) { bestDist = d; best = i; }
+                if (d < nearDist) { nearDist = d; nearIndex = i; }
             }
-            SetHover(best >= 0 && bestDist < HoverRadius ? best : -1);
-            if (best >= 0 && bestDist < PickRadius) { Pick(best); return; }
+
+            if (hasRay)
+            {
+                SetHover(rayIndex);
+                if (confirmDown) { Pick(rayIndex); return; }
+            }
+            else
+            {
+                SetHover(nearIndex >= 0 && nearDist < HoverRadius ? nearIndex : -1);
+                if (nearIndex >= 0 && nearDist < PickRadius) { Pick(nearIndex); return; }
+            }
         }
 
         if (_elapsed > MaxSelectionTime && _cards.Count > 0)
             Pick(0);
+    }
+
+    // ---- VR 手柄选择（射线指向 + 扳机确认）----
+
+    /// <summary>
+    /// 左右手各沿自身 forward（+Z，与枪口朝向一致）发一条射线，与每张卡牌做
+    /// 射线-卡面求交；命中卡面矩形则返回最近一张卡的索引和距离。
+    /// 纯几何求交，不依赖 Physics，避免被场景/地形碰撞体挡住。
+    /// </summary>
+    bool TryHandRay(out int index, out float distance)
+    {
+        index = -1;
+        distance = float.MaxValue;
+        if (LeftHand != null) RayOnCards(LeftHand.position, LeftHand.forward, ref index, ref distance);
+        if (RightHand != null) RayOnCards(RightHand.position, RightHand.forward, ref index, ref distance);
+        return index >= 0;
+    }
+
+    void RayOnCards(Vector3 origin, Vector3 dir, ref int bestIndex, ref float bestDist)
+    {
+        if (dir.sqrMagnitude < 1e-6f) return;
+        dir.Normalize();
+        for (int i = 0; i < _cards.Count; i++)
+        {
+            var card = _cards[i];
+            if (card == null || !card.activeSelf) continue;
+            Transform ct = card.transform;
+            Vector3 n = ct.forward;                     // 卡面法线（朝玩家外侧）
+            float denom = Vector3.Dot(dir, n);
+            if (Mathf.Abs(denom) < 1e-4f) continue;
+            float t = Vector3.Dot(ct.position - origin, n) / denom;
+            if (t <= 0f || t >= bestDist) continue;
+            Vector3 local = ct.InverseTransformPoint(origin + dir * t);
+            if (Mathf.Abs(local.x) <= CardW * 0.5f + 0.02f
+             && Mathf.Abs(local.y) <= CardH * 0.5f + 0.02f)
+            {
+                bestIndex = i;
+                bestDist = t;
+            }
+        }
+    }
+
+    /// <summary>扳机（或手柄 A / X 主键）本帧刚按下；按住不会反复触发。</summary>
+    bool ConfirmDown()
+    {
+        bool held = ConfirmHeld();
+        bool down = held && !_confirmLatch;
+        _confirmLatch = held;
+        return down;
+    }
+
+    static bool ConfirmHeld()
+    {
+        return ConfirmOn(XRNode.LeftHand) || ConfirmOn(XRNode.RightHand);
+    }
+
+    static bool ConfirmOn(XRNode node)
+    {
+        var dev = InputDevices.GetDeviceAtXRNode(node);
+        if (!dev.isValid) return false;
+        if (dev.TryGetFeatureValue(CommonUsages.triggerButton, out bool tb) && tb) return true;
+        if (dev.TryGetFeatureValue(CommonUsages.trigger, out float tf) && tf >= 0.55f) return true;
+        if (dev.TryGetFeatureValue(CommonUsages.primaryButton, out bool pb) && pb) return true;
+        return false;
     }
 
     bool TryMouse(out int index, out bool mouseDown)
