@@ -93,6 +93,9 @@ public static class Perks
 
     static readonly Dictionary<PerkId, int> Owned = new Dictionary<PerkId, int>();
 
+    /// <summary>本局已经出现过的卡（选了没选都算）：一局内同一张卡不重复出现。</summary>
+    static readonly HashSet<PerkId> SeenThisRun = new HashSet<PerkId>();
+
     // ---- 开局武器配置带来的基础倍率（由 GameManager 设置）----
     public static float LoadoutSwordMul = 1f;
     public static float LoadoutGunMagMul = 1f;
@@ -102,6 +105,7 @@ public static class Perks
     public static void Reset()
     {
         Owned.Clear();
+        SeenThisRun.Clear();
         LoadoutSwordMul = 1f;
         LoadoutGunMagMul = 1f;
         LoadoutGunRateMul = 1f;
@@ -234,6 +238,7 @@ public static class Perks
     /// 先定档位再档内取卡；某档不可用（武器体系过滤、进化互斥）或已抽空时，
     /// 其余可用档按权重归一，不会退回全池把稀有度打乱。
     /// 不再保底普通：否则第一格 100% 普通会让三档概率重新失衡。
+    /// 一局内出现过的卡不再进池（无论选没选），每次三选一的 3 张互不重复；新一局 Reset 清空。
     /// </summary>
     public static List<Def> RollChoices(int n, bool hasSword = true, bool hasGun = true)
     {
@@ -244,6 +249,8 @@ public static class Perks
             if (d.Pool == PerkPool.Gun && !hasGun) continue;
             if (d.Pool == PerkPool.Sword && !hasSword) continue;
             if (IsExclusive(d.Id)) continue;
+            // 一局内同一张卡不重复出现（选过或只是出现过都算）
+            if (SeenThisRun.Contains(d.Id)) continue;
             pool.Add(d);
         }
 
@@ -268,6 +275,7 @@ public static class Perks
             if (tier.Count == 0) tier = pool;      // 该档已抽空，退回全池
             var pick = tier[Random.Range(0, tier.Count)];
             picked.Add(pick);
+            SeenThisRun.Add(pick.Id);              // 出现即记入，本局不再出现
             pool.Remove(pick);
         }
         return picked;
