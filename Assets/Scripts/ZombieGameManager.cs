@@ -357,6 +357,7 @@ public class ZombieGameManager : MonoBehaviour
                 Name = d.Name,
                 Desc = tag + d.Desc,
                 Accent = Perks.RarityColor(d.Rarity),
+                Tier = (int)d.Rarity,
             });
         }
 
@@ -367,6 +368,7 @@ public class ZombieGameManager : MonoBehaviour
             Name = "休整",
             Desc = "回复 " + RestHealAmount + " 生命\n放弃强化 直接开战",
             Accent = new Color(0.42f, 0.95f, 0.58f),
+            Tier = 1,                 // 休整不算强化牌，给中档绿色光粒
         });
 
         _choiceUI.ShowOptions(opts);
@@ -411,6 +413,7 @@ public class ZombieGameManager : MonoBehaviour
                 Name = b.Name,
                 Desc = "[强化] " + b.Desc,
                 Accent = new Color(1f, 0.38f, 0.30f),
+                Tier = 1,
             });
         }
         _choiceUI.ShowOptions(opts);

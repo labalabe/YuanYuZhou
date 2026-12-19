@@ -17,6 +17,8 @@ public class PerkChoiceUI : MonoBehaviour
         public string Name;
         public string Desc;
         public Color Accent;
+        /// <summary>品阶：0 普通 / 1 稀有 / 2 史诗；决定光粒数量、亮度、速度与环绕轨道。</summary>
+        public int Tier;
     }
 
     public Transform Head;
@@ -37,6 +39,7 @@ public class PerkChoiceUI : MonoBehaviour
     readonly List<Material> _frameMats = new List<Material>();
     readonly List<string> _keys = new List<string>();
     readonly List<Color> _baseColors = new List<Color>();
+    readonly List<CardParticles.Rig> _particles = new List<CardParticles.Rig>();
 
     bool _active;
     float _pickTimer = -1f;
@@ -63,6 +66,7 @@ public class PerkChoiceUI : MonoBehaviour
                 Name = d.Name,
                 Desc = tag + d.Desc,
                 Accent = Perks.RarityColor(d.Rarity),
+                Tier = (int)d.Rarity,
             });
         }
         ShowOptions(opts);
@@ -189,6 +193,10 @@ public class PerkChoiceUI : MonoBehaviour
             0.0048f, 48, new Color(0.74f, 0.76f, 0.82f), FontStyle.Normal,
             TextAnchor.UpperCenter, 13f);
 
+        // 品阶光粒：每卡一个批次，随卡牌一起隐藏 / 销毁
+        var rig = new CardParticles.Rig(root.transform, opt.Accent, opt.Tier, opt.Key.GetHashCode());
+        if (rig.Valid) _particles.Add(rig);
+
         // 交互碰撞体
         var box = root.AddComponent<BoxCollider>();
         box.size = new Vector3(CardW, CardH, 0.03f);
@@ -253,6 +261,10 @@ public class PerkChoiceUI : MonoBehaviour
     {
         if (!_active) return;
         _elapsed += Time.deltaTime;
+
+        // 光粒每帧推进；悬停的那张整体提亮，和边框高亮呼应
+        for (int i = 0; i < _particles.Count; i++)
+            _particles[i].Tick(_elapsed, i == _hoverIndex ? 1.55f : 1f);
 
         if (_pickTimer > 0f)
         {
@@ -452,12 +464,15 @@ public class PerkChoiceUI : MonoBehaviour
             Kill(_cards[i]);
         for (int i = 0; i < _frameMats.Count; i++)
             Kill(_frameMats[i]);
+        for (int i = 0; i < _particles.Count; i++)
+            _particles[i].Dispose();
 
         _cards.Clear();
         _colliders.Clear();
         _frameMats.Clear();
         _keys.Clear();
         _baseColors.Clear();
+        _particles.Clear();
         _pickedIndex = -1;
     }
 
@@ -470,5 +485,6 @@ public class PerkChoiceUI : MonoBehaviour
         _frameMats.Clear();
         _keys.Clear();
         _baseColors.Clear();
+        _particles.Clear();
     }
 }
