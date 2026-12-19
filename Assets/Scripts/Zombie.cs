@@ -46,7 +46,14 @@ public class Zombie : MonoBehaviour
     }
 
     void OnEnable() { if (!Active.Contains(this)) Active.Add(this); }
-    void OnDisable() { Active.Remove(this); }
+    void OnDisable()
+    {
+        Active.Remove(this);
+        // 兜底：对象池回收/场景切换时如果还停在受击闪白的纯白材质上，这里恢复原材质，
+        // 否则同类型复用模型时会直接以白色材质刷出来（"白模"）。
+        RestoreMaterials();
+        _flashTimer = 0f;
+    }
 
     struct TypeStats
     {
@@ -438,6 +445,9 @@ public class Zombie : MonoBehaviour
         _health = _maxHealth;
         IsDead = false;
         _attackTimer = Random.Range(0.3f, 1.1f);
+        // 对象池复用：先把上一轮可能残留的受击闪白材质还原（击杀那一击会闪白后立刻进池，
+        // 不还原的话同类型复用模型就会保持纯白材质出场）。
+        RestoreMaterials();
         _flashTimer = 0f;
         _deadTimer = 0f;
         _walkPhase = Random.Range(0f, Mathf.PI * 2f);
@@ -470,10 +480,19 @@ public class Zombie : MonoBehaviour
     {
         if (IsDead)
         {
+            // 阵亡僵尸体也要把没播完的闪白还原，避免白模尸体/白模进对象池
+            if (_flashTimer > 0f)
+            {
+                _flashTimer -= Time.deltaTime;
+                if (_flashTimer <= 0f) RestoreMaterials();
+            }
             _deadTimer -= Time.deltaTime;
             transform.Rotate(0f, 0f, 120f * Time.deltaTime);
             if (_deadTimer <= 0f)
+            {
+                RestoreMaterials();
                 gameObject.SetActive(false);
+            }
             return;
         }
 
@@ -587,8 +606,9 @@ public class Zombie : MonoBehaviour
 
     void RestoreMaterials()
     {
-        if (_renderers == null) return;
-        for (int i = 0; i < _renderers.Length; i++)
+        if (_renderers == null || _origMaterials == null) return;
+        int n = Mathf.Min(_renderers.Length, _origMaterials.Length);
+        for (int i = 0; i < n; i++)
             if (_renderers[i] != null && _origMaterials[i] != null)
                 _renderers[i].sharedMaterials = _origMaterials[i];
     }
@@ -618,6 +638,10 @@ public class Zombie : MonoBehaviour
     {
         IsDead = true;
         _deadTimer = 1.6f;
+        // 致命一击会先把材质换成纯白闪帧；这里立刻还原，尸体保持正常颜色，
+        // 也保证 1.6s 后回收进对象池时不是白模。
+        _flashTimer = 0f;
+        RestoreMaterials();
         if (_bodyCol != null) _bodyCol.enabled = false;
         if (_headCol != null) _headCol.enabled = false;
         if (Game != null) Game.OnZombieKilled(this);
@@ -625,6 +649,8 @@ public class Zombie : MonoBehaviour
 
     public void Deactivate()
     {
+        RestoreMaterials();
+        _flashTimer = 0f;
         gameObject.SetActive(false);
     }
 }
