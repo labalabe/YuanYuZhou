@@ -14,6 +14,7 @@ public static class CombatFX
     public static readonly Color LaserColor     = new Color(1f, 0.36f, 0.78f);
     public static readonly Color TimeColor      = new Color(0.66f, 0.52f, 1f);
     public static readonly Color MeteorColor    = new Color(1f, 0.42f, 0.12f);
+    public static readonly Color HealColor      = new Color(0.42f, 1f, 0.58f);
 
     /// <summary>正对玩家扩散的冲击环（复用闪电系统的锯齿电环，改色）。</summary>
     public static void ShockRing(Vector3 center, float radius, Color color, float width = 0.10f,
@@ -102,6 +103,25 @@ public static class CombatFX
     {
         CombatFXDriver.I.SpawnBeam(from, to, color, width, life);
         Sparks(to, color, 5, 3.2f, 0.055f, 0.30f);
+    }
+
+    /// <summary>休整回血：柔和的绿色双层光环 + 绕着身体缓缓上升的治疗光点。</summary>
+    public static void HealBurst(Vector3 center, float scale = 1f)
+    {
+        ShockRing(center, 1.30f * scale, HealColor, 0.075f, 0.40f);
+        ShockRing(center, 0.78f * scale, Color.Lerp(HealColor, Color.white, 0.55f), 0.045f, 0.28f, 0.06f);
+
+        var drv = CombatFXDriver.I;
+        Color warm = new Color(0.88f, 1f, 0.66f);
+        for (int i = 0; i < 9; i++)
+        {
+            float ang = (i / 9f) * Mathf.PI * 2f + Random.Range(-0.25f, 0.25f);
+            float r = Random.Range(0.22f, 0.46f) * scale;
+            Vector3 start = center + new Vector3(Mathf.Cos(ang) * r, Random.Range(-0.62f, -0.25f) * scale, Mathf.Sin(ang) * r);
+            Vector3 vel = new Vector3(-Mathf.Sin(ang) * 0.10f, Random.Range(0.48f, 0.85f), Mathf.Cos(ang) * 0.10f) * scale;
+            drv.SpawnPuff(start, vel, warm, HealColor, Random.Range(0.075f, 0.13f) * scale, 0.02f * scale,
+                          Random.Range(0.46f, 0.66f), i * 0.035f, 0.55f, 1.1f);
+        }
     }
 
     /// <summary>天火陨石：从 target 正上方 height 处落下的橙红火球（带拖尾光球），

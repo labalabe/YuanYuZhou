@@ -15,7 +15,7 @@ public static class GameSfx
     static AudioClip _playerHurt;
     static AudioClip _reloadMagOut, _reloadMagIn, _reloadRack;
     static AudioClip[] _lightning;
-    static AudioClip _explosion, _shockwave, _laser;
+    static AudioClip _explosion, _shockwave, _laser, _heal;
 
     // 同一帧多次触发时按 √次数 衰减音量，避免成群受击叠成一团爆音
     static int _lastPlayFrame = -1;
@@ -145,6 +145,40 @@ public static class GameSfx
         }
         Finish(data, 0.86f);
         return ToClip("sfx_lightning_" + seed, data);
+    }
+
+    /// <summary>休整回血：三连上行的柔和铃音（C5→E5→G5），安静舒缓。</summary>
+    public static void PlayHeal()
+    {
+        Ensure();
+        if (_heal == null) _heal = MakeHeal();
+        Play(_heal, 0.52f);
+    }
+
+    static AudioClip MakeHeal()
+    {
+        const float dur = 0.62f;
+        int n = Mathf.CeilToInt(SampleRate * dur);
+        var data = new float[n];
+        float[] notes = { 523.25f, 659.25f, 783.99f };   // C5 / E5 / G5
+        for (int i = 0; i < n; i++)
+        {
+            float t = (float)i / SampleRate;
+            float k = (float)i / n;
+            float tail = Mathf.Min(1f, k * 24f) * Mathf.Exp(-k * 2.6f);   // 尾部留一点余韵
+            float s = 0f;
+            for (int j = 0; j < notes.Length; j++)
+            {
+                float nt = t - j * 0.085f;
+                if (nt <= 0f) continue;
+                float a = Mathf.Exp(-nt * 6.8f) * Mathf.Min(1f, nt * 120f);
+                float ph = 2f * Mathf.PI * notes[j] * nt;
+                s += (Mathf.Sin(ph) + 0.22f * Mathf.Sin(ph * 2f)) * a * 0.34f;
+            }
+            data[i] = s * tail;
+        }
+        Finish(data, 0.72f);
+        return ToClip("sfx_heal", data);
     }
 
     /// <summary>爆炸：低频轰鸣 + 闷噪声 + 开头脆响（爆裂弹 / 尸爆术）。</summary>

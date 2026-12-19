@@ -78,6 +78,11 @@ public class ZombieGameManager : MonoBehaviour
     float _meteorTimer;      // 天火陨石计时
     float _novaCd;           // 冰霜新星触发冷却
     BackpackUI _backpack;
+    string _restNote;        // 本阶段选了「休整」时，进层横幅附带的回血提示
+
+    /// <summary>休整回复的最大生命比例（每个阶段营地都可选一次休整）。</summary>
+    public const float RestHealRatio = 0.40f;
+    public int RestHealAmount { get { return Mathf.CeilToInt(_maxHealth * RestHealRatio); } }
 
     public int HealthCap { get { return Mathf.CeilToInt(baseMaxHealth + Perks.BonusMaxHealth); } }
     public RifleWeapon Gun { get { return _rifle; } }
@@ -201,6 +206,7 @@ public class ZombieGameManager : MonoBehaviour
         _timeFieldTimer = 0f;
         _meteorTimer = 0f;
         _novaCd = 0f;
+        _restNote = null;
         _maxHealth = baseMaxHealth;
         _health = _maxHealth;
 
@@ -248,6 +254,11 @@ public class ZombieGameManager : MonoBehaviour
         if (key.StartsWith("loadout:"))
         {
             ApplyLoadout(key.Substring("loadout:".Length));
+            return;
+        }
+        if (key == "rest")
+        {
+            OnRestPicked();
             return;
         }
         if (key.StartsWith("perk:"))
@@ -348,9 +359,42 @@ public class ZombieGameManager : MonoBehaviour
                 Accent = Perks.RarityColor(d.Rarity),
             });
         }
+
+        // 每个阶段营地都额外给一张「休整」：不拿强化、跳过本阶段其余选择，换一段生命回复。
+        opts.Add(new PerkChoiceUI.Option
+        {
+            Key = "rest",
+            Name = "休整",
+            Desc = "回复 " + RestHealAmount + " 生命\n放弃强化 直接开战",
+            Accent = new Color(0.42f, 0.95f, 0.58f),
+        });
+
         _choiceUI.ShowOptions(opts);
-        _banner.text = "营地\n选择一张强化";
+        _banner.text = "营地\n选择一张强化 或 休整";
         _banner.color = new Color(0.55f, 0.95f, 1f);
+    }
+
+    /// <summary>休整：回复最大生命的 40%，放弃本阶段强化（含僵尸强化选择），直接进入下一层。</summary>
+    void OnRestPicked()
+    {
+        int cap = Mathf.CeilToInt(_maxHealth);
+        int before = Mathf.CeilToInt(_health);
+        int heal = RestHealAmount;
+        _health = Mathf.Min(_maxHealth, _health + heal);
+        int healed = Mathf.Max(0, Mathf.CeilToInt(_health) - before);
+
+        Vector3 center = (_rig != null ? _rig.transform.position : transform.position) + Vector3.up * 1.05f;
+        CombatFX.HealBurst(center, healed > 0 ? 1f : 0.55f);
+        GameSfx.PlayHeal();
+        ShooterRig.Pulse(XRNode.LeftHand, 0.35f, 0.10f);
+        ShooterRig.Pulse(XRNode.RightHand, 0.35f, 0.10f);
+
+        if (debugLogPerks)
+            Debug.Log("[Rest] healed=" + healed + " hp=" + Mathf.CeilToInt(_health) + "/" + cap
+                    + " layer=" + (_layer + 1) + " buffs=" + ZombieBuffs.PickedCount);
+
+        _restNote = healed > 0 ? "休整 · 生命 +" + healed : "休整 · 生命已满";
+        BeginLayer();
     }
 
     /// <summary>营地第二步（一层结束后）：从最多 3 张僵尸强化牌里选一张，用僵尸变强换积分倍率。</summary>
@@ -415,13 +459,19 @@ public class ZombieGameManager : MonoBehaviour
         _spawner.StartWave(L.Zombies + ZombieBuffs.CountAdd,
                            L.Speed * ZombieBuffs.SpeedMul,
                            L.Hp * ZombieBuffs.HpMul);
-        _banner.text = L.Name;
+        _banner.text = L.Name + (!string.IsNullOrEmpty(_restNote) ? "\n" + _restNote : "");
+        _restNote = null;
         _banner.color = new Color(1f, 0.85f, 0.3f);
         _delay = nextFloorDelay;
     }
 
     void Update()
     {
+        // 编辑器内改脚本会触发域重载，委托类型字段不会被序列化、重载后变 null，
+        // 于是卡牌选完就没有回调。这里每帧兜底重绑（真机无域重载，重绑也无副作用）。
+        if (_choiceUI != null && _choiceUI.OnOptionPicked == null)
+            _choiceUI.OnOptionPicked = OnChoicePicked;
+
         // 狂怒词条读这里：血量比例每帧同步，武器不需要持有 GameManager 引用。
         Perks.PlayerHpRatio = _maxHealth > 0f ? Mathf.Clamp01(_health / _maxHealth) : 1f;
 

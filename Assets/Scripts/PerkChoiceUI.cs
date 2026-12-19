@@ -4,7 +4,7 @@ using UnityEngine;
 using UnityEngine.XR;
 
 /// <summary>
-/// 营地/开局选择：三张悬浮卡牌。
+/// 营地/开局选择：悬浮卡牌（营地含第 4 张「休整」，四张时按弧形排布）。
 /// 支持两种输入——VR 里伸手抓（手距 &lt; 阈值），编辑器/键鼠下鼠标点击。
 /// 卡面：深色底 + 按稀有度着色的发光边框 + 顶部图标 + 名称 + 描述。
 /// </summary>
@@ -83,10 +83,24 @@ public class PerkChoiceUI : MonoBehaviour
         fwd.Normalize();
 
         int n = options.Count;
+        // 4 张卡（3 张强化 + 休整）时收窄间距，并沿以头部为圆心的圆弧排布：
+        // 直线排布会让最外侧两张落到 ±33° 视野边缘，弧形则每张都与眼睛等距、正对玩家。
+        float gap = n >= 4 ? CardGap * 0.65f : CardGap;
+        float step = CardW + gap;
+        Vector3 right = Quaternion.AngleAxis(90f, Vector3.up) * fwd;
         for (int i = 0; i < n; i++)
         {
-            float offset = (i - (n - 1) * 0.5f) * (CardW + CardGap);
-            Vector3 pos = headPos + fwd * Distance + Quaternion.AngleAxis(90f, Vector3.up) * fwd * offset;
+            float offset = (i - (n - 1) * 0.5f) * step;
+            Vector3 pos;
+            if (n >= 4)
+            {
+                float ang = offset / Distance;
+                pos = headPos + (fwd * Mathf.Cos(ang) + right * Mathf.Sin(ang)) * Distance;
+            }
+            else
+            {
+                pos = headPos + fwd * Distance + right * offset;
+            }
             pos.y = headPos.y - 0.08f;
 
             _cards.Add(BuildCard(options[i], pos, headPos));
