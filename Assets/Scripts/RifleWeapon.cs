@@ -87,6 +87,9 @@ public class RifleWeapon : MonoBehaviour
     float _noDeviceTime;
     bool _warnedNoDevice;
     readonly RaycastHit[] _hits = new RaycastHit[24];
+    readonly List<RaycastHit> _railBuf = new List<RaycastHit>(16);
+    readonly HashSet<Zombie> _railSet = new HashSet<Zombie>();
+    readonly HashSet<Zombie> _blastSeen = new HashSet<Zombie>();
 
     /// <summary>射击起点：枪口（模型没建好时退回相机/手）。</summary>
     Vector3 MuzzleOrigin
@@ -245,6 +248,7 @@ public class RifleWeapon : MonoBehaviour
         if (BuildPistol())
         {
             if (Perks.IsOvercharge) BuildPistolEvoKit();
+            else if (Perks.IsRailgun) BuildRailgunKit();
             BuildReloadParts(ReloadStyle.Pistol);
             return;
         }
@@ -300,6 +304,7 @@ public class RifleWeapon : MonoBehaviour
         _flash.transform.localScale = Vector3.one * 0.07f;
         Color flashCol = Perks.IsPlasma ? new Color(0.4f, 1f, 0.95f)
                        : Perks.IsOvercharge ? new Color(0.55f, 0.95f, 1f)
+                       : Perks.IsRailgun ? new Color(1f, 0.45f, 0.82f)
                        : new Color(1f, 0.75f, 0.3f);
         _flash.GetComponent<Renderer>().sharedMaterial = Glow(flashCol, 2.2f);
         _flash.SetActive(false);
@@ -450,6 +455,35 @@ public class RifleWeapon : MonoBehaviour
             RuntimeUtil.Kill(ring.GetComponent<Collider>());
             ring.GetComponent<Renderer>().sharedMaterial = Glow(new Color(0.45f, 0.95f, 1f), 0.95f);
         }
+    }
+
+    /// <summary>湮灭射线：枪管上套 3 个洋红加速线圈 + 发光枪口核心。</summary>
+    void BuildRailgunKit()
+    {
+        float y = _muzzle != null ? _muzzle.localPosition.y : 0.05f;
+        float zMuzzle = _muzzle != null ? _muzzle.localPosition.z : 0.30f;
+        for (int i = 0; i < 3; i++)
+        {
+            var coil = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            coil.name = "Rail Coil";
+            coil.transform.SetParent(_rifleRoot.transform, false);
+            coil.transform.localPosition = new Vector3(0f, y, zMuzzle - 0.04f - i * 0.048f);
+            coil.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            coil.transform.localScale = new Vector3(0.036f, 0.007f, 0.036f);
+            RuntimeUtil.Kill(coil.GetComponent<Collider>());
+            coil.GetComponent<Renderer>().sharedMaterial = Glow(new Color(1f, 0.35f, 0.78f), 1f);
+        }
+        if (_muzzle != null)
+        {
+            var core = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            core.name = "Rail Core";
+            core.transform.SetParent(_muzzle, false);
+            core.transform.localScale = Vector3.one * 0.030f;
+            RuntimeUtil.Kill(core.GetComponent<Collider>());
+            core.GetComponent<Renderer>().sharedMaterial = Glow(new Color(1f, 0.55f, 0.88f), 1f);
+        }
+        if (_flash != null)
+            _flash.GetComponent<Renderer>().sharedMaterial = Glow(new Color(1f, 0.45f, 0.82f), 1f);
     }
 
     /// <summary>
@@ -645,6 +679,21 @@ public class RifleWeapon : MonoBehaviour
                 coil.GetComponent<Renderer>().sharedMaterial = Glow(new Color(0.45f, 0.85f, 1f), 2.0f);
             }
         }
+        else if (Perks.IsRailgun)
+        {
+            // 湮灭射线：程序化兜底枪身上套洋红线圈
+            for (int i = 0; i < 3; i++)
+            {
+                var coil = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                coil.name = "Rail Coil";
+                coil.transform.SetParent(_rifleRoot.transform, false);
+                coil.transform.localPosition = new Vector3(0f, 0.01f, 0.30f + i * 0.055f);
+                coil.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                coil.transform.localScale = new Vector3(0.034f, 0.008f, 0.034f);
+                RuntimeUtil.Kill(coil.GetComponent<Collider>());
+                coil.GetComponent<Renderer>().sharedMaterial = Glow(new Color(1f, 0.35f, 0.78f), 1f);
+            }
+        }
         else
         {
             // 未进化也给一个准星点，枪身不至于太素
@@ -821,6 +870,14 @@ public class RifleWeapon : MonoBehaviour
         Vector3 muzzlePos = _muzzle != null ? _muzzle.position : origin;
         Vector3 baseDir = AssistedDir(origin, MuzzleDir);
 
+        // 湮灭射线（史诗进化）：整枪变成一道贯穿直线所有僵尸的激光
+        if (Perks.IsRailgun)
+        {
+            FireRailgun(origin, muzzlePos, baseDir);
+            if (_ammo % 10 == 0) Debug.Log("[Rifle] fired, ammo=" + _ammo);
+            return;
+        }
+
         // 弹丸数 = 枪种基础弹丸（霰弹枪 8）+ 双发词条；一次射击只扣 1 发弹药
         int pellets = _pellets + Perks.ExtraShots;
         float spread = _spreadDeg > 0f ? _spreadDeg : (pellets > 1 ? 2.5f : 0f);
@@ -897,9 +954,16 @@ public class RifleWeapon : MonoBehaviour
 
             zombie.TakeDamage(dmg, head, hit.point);
 
+            // 冰霜弹：命中减速（冰蓝环 + 冰屑）
+            if (Perks.Has(PerkId.FrostShot))
+                zombie.ApplySlow(Perks.FrostSlowFactor, Perks.FrostDuration);
+
             // 等离子炮：命中点引发范围爆炸（主目标已吃过直击，这里只溅射其他僵尸）
             if (Perks.PlasmaRadius > 0f)
                 Explode(hit.point, dmg * Perks.PlasmaDamageFrac, zombie);
+            else if (Perks.ExplosiveRadius > 0f)
+                SmallExplode(hit.point, dmg * Perks.ExplosiveFrac, zombie);
+
             if (Feedback != null)
             {
                 // 已接入中文字体，伤害飘字可以用中文了
@@ -916,8 +980,84 @@ public class RifleWeapon : MonoBehaviour
 
         if (zombie == null && Perks.PlasmaRadius > 0f)
             Explode(hit.point, damage * Perks.PlasmaDamageFrac, null);
+        else if (zombie == null && Perks.ExplosiveRadius > 0f)
+            SmallExplode(hit.point, damage * Perks.ExplosiveFrac, null);
 
         return end;
+    }
+
+    /// <summary>爆裂弹：命中点小范围爆炸（橙色火球 + 双层冲击环），主目标已被直击故排除。</summary>
+    void SmallExplode(Vector3 center, float dmg, Zombie primary)
+    {
+        float r = Perks.ExplosiveRadius;
+        var cols = Physics.OverlapSphere(center, r, ~0, QueryTriggerInteraction.Ignore);
+        _blastSeen.Clear();
+        for (int i = 0; i < cols.Length; i++)
+        {
+            var z = cols[i].GetComponentInParent<Zombie>();
+            if (z == null || z.IsDead || z == primary) continue;
+            if (!_blastSeen.Add(z)) continue;
+            z.TakeDamage(dmg, false, center);
+        }
+        CombatFX.Explosion(center, r, CombatFX.ExplosionColor);
+        GameSfx.PlayExplosion();
+    }
+
+    /// <summary>
+    /// 湮灭射线（史诗进化）：一道贯穿直线路径上所有僵尸的激光束，
+    /// 每只僵尸只结算一次伤害，遇到地形/树石等场景碰撞体则停在那里。
+    /// </summary>
+    void FireRailgun(Vector3 origin, Vector3 muzzlePos, Vector3 dir)
+    {
+        int n = Physics.RaycastNonAlloc(origin, dir, _hits, range, ~0, QueryTriggerInteraction.Ignore);
+        _railBuf.Clear();
+        for (int i = 0; i < n; i++)
+        {
+            var col = _hits[i].collider;
+            if (col == null) continue;
+            var root = col.transform.root;
+            if (PlayerRoot != null && (root == PlayerRoot || root == transform.root)) continue;
+            _railBuf.Add(_hits[i]);
+        }
+        _railBuf.Sort((a, b) => a.distance.CompareTo(b.distance));
+
+        Vector3 beamEnd = origin + dir * range;
+        _railSet.Clear();
+        for (int i = 0; i < _railBuf.Count; i++)
+        {
+            var hit = _railBuf[i];
+            var zombie = hit.collider.GetComponentInParent<Zombie>();
+            if (zombie == null)
+            {
+                // 被地形/树/岩石挡住，光束到此为止
+                beamEnd = hit.point;
+                break;
+            }
+            if (zombie.IsDead) continue;          // 尸体不挡光
+            if (!_railSet.Add(zombie)) continue;  // 同一只僵尸的头/身碰撞体只算一次
+
+            bool head = zombie.IsHeadshot(hit.collider);
+            float dmg = head ? damage * headshotMultiplier : damage;
+            dmg *= Perks.BulletDamageMul;
+            dmg *= Perks.BerserkMul();
+            dmg *= Perks.GunEvoDamageMul;
+            bool crit = Random.value < Perks.CritChance;
+            if (crit) dmg *= 2f;
+
+            zombie.TakeDamage(dmg, head, hit.point);
+            if (Feedback != null)
+            {
+                string tag = (head ? "爆头 " : "") + (crit ? "暴击 " : "");
+                Feedback.DamageText(hit.point, tag + "-" + Mathf.RoundToInt(dmg),
+                    head ? new Color(1f, 0.35f, 0.2f) : new Color(1f, 0.9f, 0.4f));
+                Feedback.HitBurst(hit.point, head ? Color.red : new Color(1f, 0.6f, 0.2f));
+            }
+        }
+
+        // 激光视觉：枪口 → 光束终点（双层加色亮线 + 末端火花 + 枪口电花）
+        CombatFX.LaserBeam(muzzlePos, beamEnd, CombatFX.LaserColor, 0.11f, 0.17f);
+        LightningFX.MuzzleArc(muzzlePos, dir, CombatFX.LaserColor, 1.2f);
+        GameSfx.PlayLaser();
     }
 
     /// <summary>等离子炮的溅射伤害与放电连锁表现。</summary>

@@ -16,11 +16,14 @@ public class SwordWave : MonoBehaviour
     float _age;
     readonly HashSet<Zombie> _hit = new HashSet<Zombie>();
 
-    public static SwordWave Create(Vector3 pos, Vector3 dir, float damage, Transform owner)
+    /// <summary>创建一个飞行剑气。tint 为空时用默认青白色（剑刃风暴会传红色）。</summary>
+    public static SwordWave Create(Vector3 pos, Vector3 dir, float damage, Transform owner, Color? tint = null)
     {
         var go = new GameObject("SwordWave");
         go.transform.position = pos;
         go.transform.rotation = Quaternion.LookRotation(dir);
+
+        Color c = tint ?? new Color(0.6f, 0.95f, 1f);
 
         // 剑形光刃：中间厚、两头薄的扁片
         var blade = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -31,9 +34,9 @@ public class SwordWave : MonoBehaviour
         if (col != null) Destroy(col);
 
         var mat = new Material(Shader.Find("Standard"));
-        mat.color = new Color(0.6f, 0.95f, 1f);
+        mat.color = c;
         mat.EnableKeyword("_EMISSION");
-        mat.SetColor("_EmissionColor", new Color(0.35f, 0.9f, 1f) * 1.6f);
+        mat.SetColor("_EmissionColor", c * 1.6f);
         blade.GetComponent<Renderer>().sharedMaterial = mat;
 
         var trail = blade.AddComponent<TrailRenderer>();
@@ -41,8 +44,8 @@ public class SwordWave : MonoBehaviour
         trail.startWidth = 0.10f;
         trail.endWidth = 0.005f;
         trail.material = new Material(Shader.Find("Sprites/Default"));
-        trail.startColor = new Color(0.6f, 0.95f, 1f, 0.85f);
-        trail.endColor = new Color(0.3f, 0.8f, 1f, 0f);
+        trail.startColor = new Color(c.r, c.g, c.b, 0.85f);
+        trail.endColor = new Color(c.r * 0.5f, c.g * 0.8f, c.b, 0f);
 
         var w = go.AddComponent<SwordWave>();
         w.damage = damage;

@@ -1,0 +1,104 @@
+using UnityEngine;
+
+/// <summary>
+/// 战斗特效静态入口：爆炸、火花、火焰、冰霜、冲击环、激光束。
+/// 全部程序化生成（无贴图/粒子资源），底层由 CombatFXDriver / LightningFXDriver 池化驱动。
+/// </summary>
+public static class CombatFX
+{
+    public static readonly Color ExplosionColor = new Color(1f, 0.52f, 0.16f);
+    public static readonly Color FrostColor     = new Color(0.55f, 0.85f, 1f);
+    public static readonly Color FlameColor     = new Color(1f, 0.52f, 0.14f);
+    public static readonly Color ShockColor     = new Color(1f, 0.86f, 0.46f);
+    public static readonly Color StormColor     = new Color(1f, 0.30f, 0.42f);
+    public static readonly Color LaserColor     = new Color(1f, 0.36f, 0.78f);
+
+    /// <summary>正对玩家扩散的冲击环（复用闪电系统的锯齿电环，改色）。</summary>
+    public static void ShockRing(Vector3 center, float radius, Color color, float width = 0.10f,
+                                 float life = 0.30f, float delay = 0f)
+    {
+        Vector3 cam = Camera.main != null ? Camera.main.transform.position : center + Vector3.forward * 6f;
+        Vector3 n = cam - center;
+        if (n.sqrMagnitude < 0.01f) n = Vector3.forward;
+        LightningFXDriver.I.SpawnRing(center, n.normalized, 0.15f, radius, color, width, life, delay);
+    }
+
+    /// <summary>向外飞散的火花（带重力、拖尾减速）。</summary>
+    public static void Sparks(Vector3 center, Color color, int count, float speed, float size = 0.06f,
+                              float life = 0.38f)
+    {
+        var drv = CombatFXDriver.I;
+        Color hot = Color.Lerp(color, Color.white, 0.45f);
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 dir = Random.onUnitSphere;
+            dir.y = Mathf.Abs(dir.y) * 0.8f + 0.15f;
+            dir.Normalize();
+            float sp = speed * Random.Range(0.45f, 1f);
+            drv.SpawnPuff(center, dir * sp, hot, color, size * Random.Range(0.7f, 1.25f), size * 0.15f,
+                          life * Random.Range(0.65f, 1f), 0f, -9f, 1.6f);
+        }
+    }
+
+    /// <summary>爆裂：双层冲击环 + 火球核心 + 飞溅火花。</summary>
+    public static void Explosion(Vector3 center, float radius, Color color)
+    {
+        ShockRing(center, radius * 1.15f, color, 0.12f, 0.34f);
+        ShockRing(center, radius * 0.72f, Color.Lerp(color, Color.white, 0.45f), 0.07f, 0.22f, 0.03f);
+
+        Color hot = Color.Lerp(color, new Color(1f, 0.95f, 0.72f), 0.55f);
+        CombatFXDriver.I.SpawnPuff(center, Vector3.zero, hot, color, radius * 1.25f, radius * 0.35f, 0.17f);
+
+        Sparks(center, color, Mathf.Clamp(Mathf.RoundToInt(radius * 5f), 7, 12), 5.5f, 0.075f, 0.42f);
+    }
+
+    /// <summary>火焰：中心火舌 + 几簇向上飘散的橙黄火苗。</summary>
+    public static void FlamePuff(Vector3 center, float scale = 1f)
+    {
+        var drv = CombatFXDriver.I;
+
+        // 中心火舌：黄白 → 橙，快速缩没
+        drv.SpawnPuff(center, Vector3.up * 0.45f * scale, new Color(1f, 0.95f, 0.62f), FlameColor,
+                      0.42f * scale, 0.10f * scale, 0.22f);
+        drv.SpawnPuff(center + Vector3.up * 0.1f * scale, Vector3.up * 0.8f * scale,
+                      new Color(1f, 0.82f, 0.38f), new Color(1f, 0.35f, 0.10f),
+                      0.34f * scale, 0.06f * scale, 0.30f, 0.03f);
+
+        for (int i = 0; i < 5; i++)
+        {
+            Vector3 off = Random.insideUnitSphere * 0.20f * scale;
+            Vector3 vel = new Vector3(Random.Range(-0.5f, 0.5f), Random.Range(1.1f, 2.0f), Random.Range(-0.5f, 0.5f))
+                        * scale;
+            Color cA = new Color(1f, 0.75f, 0.28f);
+            Color cB = new Color(1f, 0.26f, 0.06f);
+            drv.SpawnPuff(center + off, vel, cA, cB, Random.Range(0.18f, 0.28f) * scale, 0.03f * scale,
+                          Random.Range(0.26f, 0.44f), i * 0.02f, 1.6f, 1.0f);
+        }
+    }
+
+    /// <summary>冰霜：冰蓝冲击环 + 白蓝闪核 + 向外飞散的冰屑。</summary>
+    public static void FrostBurst(Vector3 center, float scale = 1f)
+    {
+        ShockRing(center, 0.9f * scale, FrostColor, 0.06f, 0.22f);
+
+        var drv = CombatFXDriver.I;
+        Color ice = new Color(0.82f, 0.95f, 1f);
+        drv.SpawnPuff(center, Vector3.zero, ice, FrostColor, 0.44f * scale, 0.10f * scale, 0.16f);
+
+        for (int i = 0; i < 5; i++)
+        {
+            Vector3 dir = Random.onUnitSphere;
+            dir.y = Mathf.Abs(dir.y) * 0.6f + 0.1f;
+            dir.Normalize();
+            drv.SpawnPuff(center + dir * 0.1f, dir * Random.Range(1.2f, 2.2f) * scale, ice, FrostColor,
+                          0.13f * scale, 0.02f, Random.Range(0.24f, 0.36f), i * 0.015f, -2.5f, 2.4f);
+        }
+    }
+
+    /// <summary>贯穿激光束 + 末端命中火花。</summary>
+    public static void LaserBeam(Vector3 from, Vector3 to, Color color, float width = 0.11f, float life = 0.16f)
+    {
+        CombatFXDriver.I.SpawnBeam(from, to, color, width, life);
+        Sparks(to, color, 5, 3.2f, 0.055f, 0.30f);
+    }
+}

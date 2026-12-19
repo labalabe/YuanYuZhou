@@ -7,18 +7,18 @@ public enum PerkId
     // --- 普通：通用 ---
     Lifesteal, IronSkin, Dodge, Regen, Swift, Crit,
     // --- 普通：枪系 ---
-    Pierce, DoubleShot, MagSize, FastReload,
+    Pierce, DoubleShot, MagSize, FastReload, ExplosiveRounds, FrostShot,
     // --- 普通：刀系 ---
-    SwordEnchant, SwiftStrike, BladeReach,
+    SwordEnchant, SwiftStrike, BladeReach, FlameBlade,
     // --- 稀有：通用 ---
-    Berserk, Thorns, Chain,
+    Berserk, Thorns, Chain, CorpseBurst, Shockwave,
     // --- 稀有：枪系 ---
     AmmoRegen,
     // --- 稀有：刀系 ---
-    SwordWave,
+    SwordWave, Boomerang,
     // --- 史诗：武器进化（同一把武器只能选一条线）---
-    GunOvercharge, GunPlasma,
-    SwordEnergy, SwordRift,
+    GunOvercharge, GunPlasma, GunRailgun,
+    SwordEnergy, SwordRift, SwordStorm,
 }
 
 public enum Rarity { Common, Rare, Epic }
@@ -65,30 +65,38 @@ public static class Perks
         new Def(PerkId.DoubleShot,   "双发",   "每次射击多 1 弹丸", Rarity.Common, PerkPool.Gun),
         new Def(PerkId.MagSize,      "扩容",   "弹匣 +15 发",       Rarity.Common, PerkPool.Gun),
         new Def(PerkId.FastReload,   "快换",   "换弹时间 -40%",     Rarity.Common, PerkPool.Gun),
+        new Def(PerkId.ExplosiveRounds, "爆裂弹", "命中引发小范围爆炸", Rarity.Common, PerkPool.Gun),
+        new Def(PerkId.FrostShot,    "冰霜弹", "命中减速 40% 2.5秒", Rarity.Common, PerkPool.Gun),
 
         // 普通 · 刀系
         new Def(PerkId.SwordEnchant, "附魔",   "刀伤 +40%",        Rarity.Common, PerkPool.Sword),
         new Def(PerkId.SwiftStrike,  "疾斩",   "挥砍速度 +22%",     Rarity.Common, PerkPool.Sword),
         new Def(PerkId.BladeReach,   "刃域",   "挥砍范围 +18%",     Rarity.Common, PerkPool.Sword),
+        new Def(PerkId.FlameBlade,   "烈焰附魔", "命中点燃 持续灼烧",   Rarity.Common, PerkPool.Sword),
 
         // 稀有 · 通用
         new Def(PerkId.Berserk,      "狂怒",   "血越少 伤害越高",   Rarity.Rare,   PerkPool.Shared),
         new Def(PerkId.Thorns,       "荆棘",   "被咬时反弹 15 点",  Rarity.Rare,   PerkPool.Shared),
         new Def(PerkId.Chain,        "连锁",   "击杀时向周围放电",  Rarity.Rare,   PerkPool.Shared),
+        new Def(PerkId.CorpseBurst,  "尸爆术", "击杀时尸体爆裂",    Rarity.Rare,   PerkPool.Shared),
+        new Def(PerkId.Shockwave,    "震荡波", "每 6 秒震退周围僵尸", Rarity.Rare,  PerkPool.Shared),
 
         // 稀有 · 枪系
         new Def(PerkId.AmmoRegen,    "弹药再生", "每秒自动回 1 发",  Rarity.Rare,   PerkPool.Gun),
 
         // 稀有 · 刀系
         new Def(PerkId.SwordWave,    "剑气",   "挥刀射出飞行剑气",  Rarity.Rare,   PerkPool.Sword),
+        new Def(PerkId.Boomerang,    "回旋刃", "挥刀掷出回旋飞刃",  Rarity.Rare,   PerkPool.Sword),
 
-        // 史诗 · 枪系进化（二选一）
+        // 史诗 · 枪系进化（三选一）
         new Def(PerkId.GunOvercharge, "过载核心", "射速+30% 伤害+25%", Rarity.Epic, PerkPool.Gun),
         new Def(PerkId.GunPlasma,     "等离子炮", "命中引发范围爆炸",  Rarity.Epic, PerkPool.Gun),
+        new Def(PerkId.GunRailgun,    "湮灭射线", "子弹化为贯穿激光",  Rarity.Epic, PerkPool.Gun),
 
-        // 史诗 · 刀系进化（二选一）
+        // 史诗 · 刀系进化（三选一）
         new Def(PerkId.SwordEnergy,   "能量刃",   "更长更痛 金色刀光", Rarity.Epic, PerkPool.Sword),
         new Def(PerkId.SwordRift,     "裂空刃",   "挥砍自带剑气",     Rarity.Epic, PerkPool.Sword),
+        new Def(PerkId.SwordStorm,    "剑刃风暴", "挥砍绽放环形剑气",  Rarity.Epic, PerkPool.Sword),
     };
 
     static readonly Dictionary<PerkId, int> Owned = new Dictionary<PerkId, int>();
@@ -145,10 +153,12 @@ public static class Perks
     // ---- 武器进化状态 ----
     public static bool IsOvercharge { get { return Has(PerkId.GunOvercharge); } }
     public static bool IsPlasma { get { return Has(PerkId.GunPlasma); } }
+    public static bool IsRailgun { get { return Has(PerkId.GunRailgun); } }
     public static bool IsEnergyBlade { get { return Has(PerkId.SwordEnergy); } }
     public static bool IsRiftBlade { get { return Has(PerkId.SwordRift); } }
-    public static bool HasGunEvo { get { return IsOvercharge || IsPlasma; } }
-    public static bool HasSwordEvo { get { return IsEnergyBlade || IsRiftBlade; } }
+    public static bool IsStormBlade { get { return Has(PerkId.SwordStorm); } }
+    public static bool HasGunEvo { get { return IsOvercharge || IsPlasma || IsRailgun; } }
+    public static bool HasSwordEvo { get { return IsEnergyBlade || IsRiftBlade || IsStormBlade; } }
 
     // ---- 聚合属性：武器、玩家、结算都从这里读 ----
 
@@ -171,19 +181,46 @@ public static class Perks
     /// <summary>刃域带来的挥砍范围倍率。</summary>
     public static float BladeReachMul { get { return 1f + 0.18f * Count(PerkId.BladeReach); } }
     /// <summary>能量刃：刀身更长、伤害更高。</summary>
-    public static float SwordEvoDamageMul { get { return IsEnergyBlade ? 1.40f : (IsRiftBlade ? 1.12f : 1f); } }
-    public static float SwordEvoReachMul { get { return IsEnergyBlade ? 1.25f : 1f; } }
+    public static float SwordEvoDamageMul { get { return IsEnergyBlade ? 1.40f : (IsRiftBlade ? 1.12f : (IsStormBlade ? 1.15f : 1f)); } }
+    public static float SwordEvoReachMul { get { return IsEnergyBlade ? 1.25f : (IsStormBlade ? 1.12f : 1f); } }
     /// <summary>裂空刃：挥砍自带剑气，且剑气更强。</summary>
     public static bool WaveAlways { get { return Has(PerkId.SwordWave) || IsRiftBlade; } }
     public static float WaveDamageMul { get { return IsRiftBlade ? 1.40f : 1f; } }
 
     // 枪系数值
-    /// <summary>过载核心：射速更快、伤害更高。</summary>
-    public static float GunFireRateMul { get { return IsOvercharge ? 0.77f : 1f; } }
-    public static float GunEvoDamageMul { get { return IsOvercharge ? 1.25f : (IsPlasma ? 1.10f : 1f); } }
+    /// <summary>过载核心：射速更快、伤害更高；湮灭射线：射速更慢、伤害更高。</summary>
+    public static float GunFireRateMul { get { return IsOvercharge ? 0.77f : (IsRailgun ? 1.5f : 1f); } }
+    public static float GunEvoDamageMul { get { return IsOvercharge ? 1.25f : (IsPlasma ? 1.10f : (IsRailgun ? 1.30f : 1f)); } }
     /// <summary>等离子炮：命中点范围爆炸。</summary>
     public static float PlasmaRadius { get { return IsPlasma ? 1.8f : 0f; } }
     public static float PlasmaDamageFrac { get { return 0.55f; } }
+
+    // ---- 新词条：带特效的机制卡 ----
+    /// <summary>爆裂弹（枪）：命中引发小范围爆炸（已有等离子炮进化时由等离子接管，不重复触发）。</summary>
+    public static float ExplosiveRadius { get { return Has(PerkId.ExplosiveRounds) ? 1.6f : 0f; } }
+    public static float ExplosiveFrac { get { return 0.45f; } }
+
+    /// <summary>冰霜弹（枪）：命中使僵尸减速。</summary>
+    public static float FrostSlowFactor { get { return Has(PerkId.FrostShot) ? 0.60f : 1f; } }
+    public static float FrostDuration { get { return 2.5f; } }
+
+    /// <summary>烈焰附魔（刀）：命中点燃僵尸，持续灼烧。</summary>
+    public static float FlameDps { get { return Has(PerkId.FlameBlade) ? 12f * Mathf.Max(1, Count(PerkId.FlameBlade)) : 0f; } }
+    public static float FlameDuration { get { return 3.0f; } }
+
+    /// <summary>回旋刃（刀）：挥砍时掷出回旋飞刃。</summary>
+    public static bool HasBoomerang { get { return Has(PerkId.Boomerang); } }
+    public static float BoomerangFrac { get { return 0.80f; } }
+
+    /// <summary>尸爆术（通用）：击杀时尸体爆裂，波及周围僵尸（不再连锁递归）。</summary>
+    public static float CorpseBurstRadius { get { return Has(PerkId.CorpseBurst) ? 2.6f : 0f; } }
+    public static float CorpseBurstDamage { get { return 45f * Mathf.Max(1, Count(PerkId.CorpseBurst)); } }
+
+    /// <summary>震荡波（通用）：定时向四周释放冲击波，伤害并震退僵尸。</summary>
+    public static float ShockwaveInterval { get { return Has(PerkId.Shockwave) ? 6f : 0f; } }
+    public static float ShockwaveRadius { get { return 3.8f; } }
+    public static float ShockwaveDamage { get { return 26f * Mathf.Max(1, Count(PerkId.Shockwave)); } }
+    public static float ShockwaveKnockback { get { return 9f; } }
 
     /// <summary>
     /// 玩家当前血量比例，由 ZombieGameManager 每帧写入。
@@ -218,9 +255,11 @@ public static class Perks
         {
             case PerkId.GunOvercharge:
             case PerkId.GunPlasma:
+            case PerkId.GunRailgun:
                 return HasGunEvo;
             case PerkId.SwordEnergy:
             case PerkId.SwordRift:
+            case PerkId.SwordStorm:
                 return HasSwordEvo;
             case PerkId.SwordWave:
                 // 裂空刃自带剑气（WaveAlways），拿到裂空刃后剑气卡就不再出现

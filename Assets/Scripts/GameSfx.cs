@@ -15,6 +15,7 @@ public static class GameSfx
     static AudioClip _playerHurt;
     static AudioClip _reloadMagOut, _reloadMagIn, _reloadRack;
     static AudioClip[] _lightning;
+    static AudioClip _explosion, _shockwave, _laser;
 
     // 同一帧多次触发时按 √次数 衰减音量，避免成群受击叠成一团爆音
     static int _lastPlayFrame = -1;
@@ -144,6 +145,103 @@ public static class GameSfx
         }
         Finish(data, 0.86f);
         return ToClip("sfx_lightning_" + seed, data);
+    }
+
+    /// <summary>爆炸：低频轰鸣 + 闷噪声 + 开头脆响（爆裂弹 / 尸爆术）。</summary>
+    public static void PlayExplosion()
+    {
+        Ensure();
+        if (_explosion == null) _explosion = MakeExplosion();
+        Play(_explosion, 0.82f);
+    }
+
+    /// <summary>震荡波：低沉下扫"轰" + 带通噪声气浪。</summary>
+    public static void PlayShockwave()
+    {
+        Ensure();
+        if (_shockwave == null) _shockwave = MakeShockwave();
+        Play(_shockwave, 0.72f);
+    }
+
+    /// <summary>湮灭射线：高频下扫的能量射线"滋——"声。</summary>
+    public static void PlayLaser()
+    {
+        Ensure();
+        if (_laser == null) _laser = MakeLaser();
+        Play(_laser, 0.62f);
+    }
+
+    static AudioClip MakeExplosion()
+    {
+        const float dur = 0.5f;
+        int n = Mathf.CeilToInt(SampleRate * dur);
+        var data = new float[n];
+        var rng = new System.Random(20261219 + 401);
+        float lp = 0f, phase = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float k = (float)i / n;
+            float env = Mathf.Exp(-k * 5.5f) * Mathf.Min(1f, k * 120f);
+            float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lp += (noise - lp) * 0.12f;                      // 低通，闷
+            float f = Mathf.Lerp(170f, 38f, Mathf.Pow(k, 0.5f));
+            phase += 2f * Mathf.PI * f / SampleRate;
+            float body = Mathf.Sin(phase) * 0.85f + Mathf.Sin(phase * 0.5f) * 0.25f;
+            float crack = noise * Mathf.Exp(-k * 26f) * 0.5f; // 开头脆响
+            data[i] = (body * 0.8f + lp * 2.6f + crack) * env;
+        }
+        Finish(data, 0.92f);
+        return ToClip("sfx_explosion", data);
+    }
+
+    static AudioClip MakeShockwave()
+    {
+        const float dur = 0.55f;
+        int n = Mathf.CeilToInt(SampleRate * dur);
+        var data = new float[n];
+        var rng = new System.Random(20261219 + 503);
+        float phase = 0f, low = 0f, high = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float k = (float)i / n;
+            float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+            low += (noise - low) * 0.06f;                    // 很闷的低频噪声
+            high += (noise - high) * 0.45f;
+            float band = high - low;                         // 带通气浪
+            float f = Mathf.Lerp(95f, 45f, Mathf.Pow(k, 0.6f));
+            phase += 2f * Mathf.PI * f / SampleRate;
+            float env = Mathf.Min(1f, k * 45f) * Mathf.Exp(-k * 4.5f);
+            float s = Mathf.Sin(phase) * 0.7f + Mathf.Sin(phase * 2f) * 0.2f + band * 1.6f;
+            data[i] = s * env;
+        }
+        Finish(data, 0.92f);
+        return ToClip("sfx_shockwave", data);
+    }
+
+    static AudioClip MakeLaser()
+    {
+        const float dur = 0.38f;
+        int n = Mathf.CeilToInt(SampleRate * dur);
+        var data = new float[n];
+        var rng = new System.Random(20261219 + 607);
+        float phase = 0f, phase2 = 0f, prev = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float k = (float)i / n;
+            float f = Mathf.Lerp(1900f, 260f, Mathf.Pow(k, 0.55f));
+            phase += 2f * Mathf.PI * f / SampleRate;
+            phase2 += 2f * Mathf.PI * f * 1.503f / SampleRate;
+            float tri = Mathf.PingPong(phase / Mathf.PI, 1f) * 2f - 1f;
+            float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+            float hp = noise - prev;                         // 高频刺感
+            prev = noise;
+            float carrier = Mathf.Sin(phase) * 0.55f + Mathf.Sin(phase2) * 0.25f + tri * 0.18f;
+            float env = Mathf.Min(1f, k * 90f) * Mathf.Exp(-k * 5f);
+            float s = carrier * 0.8f + hp * 0.30f * Mathf.Exp(-k * 7f);
+            data[i] = s * env;
+        }
+        Finish(data, 0.82f);
+        return ToClip("sfx_laser", data);
     }
 
     static AudioClip MakeClick(string name, float dur, float f0, float f1,

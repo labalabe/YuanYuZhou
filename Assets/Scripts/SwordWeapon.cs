@@ -31,15 +31,23 @@ public class SwordWeapon : MonoBehaviour
     /// <summary>4 组材质对应 sword_model.asset 的 4 个 submesh：glow / blade / metal / grip。</summary>
     static Material[][] _matCache;
 
-    public static Material[] SwordMaterials(bool energy, bool rift)
+    /// <summary>刀身发光色：裂空紫 → 风暴红 → 能量金 → 烈焰橙 → 默认青。</summary>
+    public static Color BladeGlowColor(bool energy, bool rift, bool storm, bool flame)
     {
-        int k = rift ? 2 : energy ? 1 : 0;
-        if (_matCache == null) _matCache = new Material[3][];
+        if (rift) return new Color(0.72f, 0.42f, 1f);
+        if (storm) return new Color(1f, 0.30f, 0.42f);
+        if (energy) return new Color(1f, 0.78f, 0.30f);
+        if (flame) return new Color(1f, 0.48f, 0.16f);
+        return new Color(0.35f, 0.95f, 0.88f);
+    }
+
+    public static Material[] SwordMaterials(bool energy, bool rift, bool storm = false, bool flame = false)
+    {
+        int k = rift ? 2 : storm ? 3 : energy ? 1 : (flame ? 4 : 0);
+        if (_matCache == null) _matCache = new Material[5][];
         if (_matCache[k] != null && _matCache[k][0] != null) return _matCache[k];
 
-        Color glow = rift ? new Color(0.72f, 0.42f, 1f)
-                   : energy ? new Color(1f, 0.78f, 0.30f)
-                   : new Color(0.35f, 0.95f, 0.88f);
+        Color glow = BladeGlowColor(energy, rift, storm, flame);
 
         var g = new Material(Shader.Find("Standard"));
         g.color = glow * 0.30f;
@@ -145,9 +153,7 @@ public class SwordWeapon : MonoBehaviour
         blade.transform.localScale = new Vector3(0.05f, len, 0.012f);
         RuntimeUtil.Kill(blade.GetComponent<Collider>());
 
-        Color glow = Perks.IsRiftBlade ? new Color(0.72f, 0.42f, 1f)
-                   : Perks.IsEnergyBlade ? new Color(1f, 0.78f, 0.30f)
-                   : new Color(0.35f, 0.95f, 0.88f);
+        Color glow = BladeGlowColor(Perks.IsEnergyBlade, Perks.IsRiftBlade, Perks.IsStormBlade, Perks.Has(PerkId.FlameBlade));
         var m = new Material(Shader.Find("Standard"));
         m.color = glow * 0.35f;
         m.EnableKeyword("_EMISSION");
@@ -183,7 +189,8 @@ public class SwordWeapon : MonoBehaviour
         model.transform.SetParent(_swordRoot.transform, false);
         model.AddComponent<MeshFilter>().sharedMesh = mesh;
         var r = model.AddComponent<MeshRenderer>();
-        r.sharedMaterials = SwordMaterials(Perks.IsEnergyBlade, Perks.IsRiftBlade);
+        r.sharedMaterials = SwordMaterials(Perks.IsEnergyBlade, Perks.IsRiftBlade,
+                                           Perks.IsStormBlade, Perks.Has(PerkId.FlameBlade));
         model.transform.localScale = Vector3.one * s;
         // 握把大致在模型 y=0~0.24，中心 0.12；把它对到 _swordRoot 原点
         model.transform.localPosition = new Vector3(0f, -0.12f * s, 0f);
@@ -193,9 +200,7 @@ public class SwordWeapon : MonoBehaviour
         anchor.transform.SetParent(_swordRoot.transform, false);
         anchor.transform.localPosition = new Vector3(0f, 0.58f * s, 0f);
 
-        Color glow = Perks.IsRiftBlade ? new Color(0.72f, 0.42f, 1f)
-                   : Perks.IsEnergyBlade ? new Color(1f, 0.78f, 0.30f)
-                   : new Color(0.35f, 0.95f, 0.88f);
+        Color glow = BladeGlowColor(Perks.IsEnergyBlade, Perks.IsRiftBlade, Perks.IsStormBlade, Perks.Has(PerkId.FlameBlade));
         _trail = anchor.AddComponent<TrailRenderer>();
         _trail.time = 0.22f;
         _trail.startWidth = Perks.HasSwordEvo ? 0.12f : 0.09f;
@@ -240,15 +245,44 @@ public class SwordWeapon : MonoBehaviour
         float reachNow = reach * Perks.BladeReachMul * Perks.SwordEvoReachMul;
         float evoMul = Perks.SwordEvoDamageMul;
 
+        Vector3 waveDir = ProjectOnPlane(forward);
         // 剑气：稀有卡自带，裂空刃进化后无条件附带
         if (Perks.WaveAlways)
         {
-            Vector3 waveDir = ProjectOnPlane(forward);
             float waveDmg = damage * 0.75f * Perks.SwordDamageMul * Perks.LoadoutSwordMul
                           * Perks.BerserkMul() * evoMul * Perks.WaveDamageMul;
             SwordWave.Create(origin + waveDir * 0.55f + Vector3.up * 0.05f, waveDir,
                              waveDmg, PlayerRoot);
         }
+
+        // 剑刃风暴（史诗进化）：围绕玩家向 6 个方向绽放环形红色剑气
+        if (Perks.IsStormBlade)
+        {
+            float wdmg = damage * 0.60f * Perks.SwordDamageMul * Perks.LoadoutSwordMul
+                       * Perks.BerserkMul() * evoMul;
+            float baseAng = Mathf.Atan2(forward.z, forward.x) * Mathf.Rad2Deg + 30f;
+            for (int i = 0; i < 6; i++)
+            {
+                float a = (baseAng + i * 60f) * Mathf.Deg2Rad;
+                Vector3 d = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
+                SwordWave.Create(origin + d * 0.55f + Vector3.up * 0.05f, d, wdmg, PlayerRoot,
+                                 CombatFX.StormColor);
+            }
+            CombatFX.ShockRing(origin + Vector3.up * 0.05f, 2.4f, CombatFX.StormColor, 0.09f, 0.30f);
+        }
+
+        // 回旋刃（稀有）：向前掷出旋转发光飞刃，飞出后折返
+        if (Perks.HasBoomerang)
+        {
+            float brDmg = damage * Perks.BoomerangFrac * Perks.SwordDamageMul * Perks.LoadoutSwordMul
+                        * Perks.BerserkMul() * evoMul;
+            BoomerangBlade.Throw(origin + Vector3.up * 0.05f + waveDir * 0.25f, waveDir, brDmg, PlayerRoot);
+        }
+
+        // 烈焰附魔（普通）：刀锋划过处飘起火焰（命中时另在僵尸身上点燃）
+        if (Perks.Has(PerkId.FlameBlade))
+            CombatFX.FlamePuff(origin + forward * 0.85f + Vector3.up * 0.08f, 1.3f);
+
         var hitSet = new HashSet<Zombie>();
         Collider[] hits = Physics.OverlapSphere(origin + forward * 0.75f, reachNow);
         for (int i = 0; i < hits.Length; i++)
@@ -266,6 +300,9 @@ public class SwordWeapon : MonoBehaviour
             bool crit = Random.value < Perks.CritChance;
             if (crit) dmg *= 2f;
             zombie.TakeDamage(dmg, false, point);
+            // 烈焰附魔：命中点燃，持续灼烧
+            if (Perks.FlameDps > 0f)
+                zombie.ApplyBurn(Perks.FlameDps, Perks.FlameDuration);
             if (Feedback != null)
             {
                 Feedback.DamageText(point, (crit ? "暴击 " : "") + "-" + Mathf.RoundToInt(dmg),

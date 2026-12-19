@@ -119,6 +119,15 @@ public class Zombie : MonoBehaviour
     float _detourSide = 1f;
     float _stopTimer;
 
+    // 词条状态：冰霜减速 / 烈焰灼烧 / 震荡击退
+    float _slowTimer;
+    float _slowMul = 1f;
+    float _burnTimer;
+    float _burnDps;
+    float _burnTick;
+    float _burnFxTimer;
+    Vector3 _knockVel;
+
     static Material _skinMat, _suitMat, _tieMat, _eyeMat;
     static Material _hitFlash;
     static readonly Dictionary<int, Material[]> _flashBuffers = new Dictionary<int, Material[]>();
@@ -502,6 +511,14 @@ public class Zombie : MonoBehaviour
         _walkPhase = Random.Range(0f, Mathf.PI * 2f);
         _detouring = false;
         _stopTimer = 0f;
+        // 对象池复用：清掉上一只僵尸身上的减速 / 灼烧 / 击退状态
+        _slowTimer = 0f;
+        _slowMul = 1f;
+        _burnTimer = 0f;
+        _burnDps = 0f;
+        _burnTick = 0f;
+        _burnFxTimer = 0f;
+        _knockVel = Vector3.zero;
 
         // 对象池复用：类型变了就换模型（缩放 / 色调按类型区分）
         if (type != Type || _modelRoot == null)
@@ -553,6 +570,42 @@ public class Zombie : MonoBehaviour
         toPlayer.y = 0f;
         float dist = toPlayer.magnitude;
 
+        // ---- 词条状态：减速 / 击退 / 灼烧 ----
+        float slowMul = 1f;
+        if (_slowTimer > 0f)
+        {
+            _slowTimer -= Time.deltaTime;
+            if (_slowTimer > 0f) slowMul = _slowMul;
+            else _slowMul = 1f;
+        }
+        if (_knockVel.sqrMagnitude > 0.0001f)
+        {
+            Vector3 kp = transform.position + _knockVel * Time.deltaTime;
+            kp.x = Mathf.Clamp(kp.x, -ForestBuilder.HalfSize + 1f, ForestBuilder.HalfSize - 1f);
+            kp.z = Mathf.Clamp(kp.z, -ForestBuilder.HalfSize + 1f, ForestBuilder.HalfSize - 1f);
+            kp.y = ForestBuilder.TerrainHeight(kp.x, kp.z);
+            transform.position = kp;
+            _knockVel = Vector3.Lerp(_knockVel, Vector3.zero, 1f - Mathf.Exp(-6f * Time.deltaTime));
+        }
+        if (_burnTimer > 0f)
+        {
+            _burnTimer -= Time.deltaTime;
+            _burnTick -= Time.deltaTime;
+            _burnFxTimer -= Time.deltaTime;
+            if (_burnFxTimer <= 0f)
+            {
+                _burnFxTimer = 0.2f;
+                CombatFX.FlamePuff(ChestWorld + Vector3.up * 0.08f, 0.7f);
+            }
+            if (_burnTick <= 0f)
+            {
+                _burnTick = 0.5f;
+                TakeBurnDamage(_burnDps * 0.5f);
+                if (IsDead) return;
+            }
+            if (_burnTimer <= 0f) { _burnDps = 0f; _burnTick = 0f; _burnFxTimer = 0f; }
+        }
+
         Vector3 moveDir = Vector3.zero;
         float actualSpeed = 0f;
         if (dist > 0.01f)
@@ -561,8 +614,8 @@ public class Zombie : MonoBehaviour
             moveDir = ChooseMoveDir(dir);
             if (moveDir.sqrMagnitude > 0.001f)
             {
-                actualSpeed = _speed;
-                var p = transform.position + moveDir * (_speed * Time.deltaTime);
+                actualSpeed = _speed * slowMul;
+                var p = transform.position + moveDir * (actualSpeed * Time.deltaTime);
                 p.y = ForestBuilder.TerrainHeight(p.x, p.z);
                 transform.position = p;
                 transform.rotation = Quaternion.Slerp(transform.rotation,
@@ -700,6 +753,42 @@ public class Zombie : MonoBehaviour
     public bool IsHeadshot(Collider hitCollider)
     {
         return hitCollider == _headCol;
+    }
+
+    /// <summary>冰霜弹：减速（duration 秒内移动速度乘 mul），重复命中刷新时间取更强减速。</summary>
+    public void ApplySlow(float mul, float duration)
+    {
+        if (IsDead) return;
+        _slowMul = _slowTimer > 0f ? Mathf.Min(_slowMul, mul) : mul;
+        _slowTimer = Mathf.Max(_slowTimer, duration);
+        CombatFX.FrostBurst(ChestWorld, 0.9f);
+    }
+
+    /// <summary>烈焰附魔：点燃，持续灼烧（dps × duration），重复命中刷新时间取更高 dps。</summary>
+    public void ApplyBurn(float dps, float duration)
+    {
+        if (IsDead) return;
+        _burnDps = Mathf.Max(_burnDps, dps);
+        _burnTimer = Mathf.Max(_burnTimer, duration);
+        if (_burnTick <= 0f || _burnTick > 0.2f) _burnTick = 0.12f;   // 立刻跳一次
+        CombatFX.FlamePuff(ChestWorld, 1f);
+    }
+
+    /// <summary>震荡波：沿 dir 施加水平击退初速，在 Update 中衰减消散。</summary>
+    public void Knockback(Vector3 dir, float strength)
+    {
+        if (IsDead) return;
+        dir.y = 0f;
+        if (dir.sqrMagnitude < 1e-5f) return;
+        _knockVel += dir.normalized * strength;
+    }
+
+    /// <summary>持续伤害（灼烧跳字）：不掉闪白、不触发受击音效与命中加分，但致死时正常结算。</summary>
+    public void TakeBurnDamage(float damage)
+    {
+        if (IsDead) return;
+        _health -= damage;
+        if (_health <= 0f) Die();
     }
 
     public void TakeDamage(float damage, bool headshot, Vector3 hitPoint)

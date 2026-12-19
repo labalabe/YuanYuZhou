@@ -71,6 +71,8 @@ public class ZombieGameManager : MonoBehaviour
     float _hpAlert;
     bool _runActive;
     bool _chaining;      // 连锁放电执行中，用来挡住递归
+    bool _bursting;      // 尸爆术执行中，用来挡住递归
+    float _shockTimer;   // 震荡波计时（拿到卡时先立即触发一次）
     // 线上结算（BackendClient 异步回调后追加到结算横幅）
     bool _settleVictory;
     bool _remoteReceived;
@@ -177,6 +179,9 @@ public class ZombieGameManager : MonoBehaviour
         _hpAlert = 0f;
         _delay = 0f;
         _runActive = true;
+        _chaining = false;
+        _bursting = false;
+        _shockTimer = 0f;
         _maxHealth = baseMaxHealth;
         _health = _maxHealth;
 
@@ -353,9 +358,11 @@ public class ZombieGameManager : MonoBehaviour
         Perks.Add(id);
 
         // 武器进化：不换武器，只把当前这把重建成进化外观
-        if ((id == PerkId.GunOvercharge || id == PerkId.GunPlasma) && _rifle != null && _hasGun)
+        if ((id == PerkId.GunOvercharge || id == PerkId.GunPlasma || id == PerkId.GunRailgun)
+            && _rifle != null && _hasGun)
             _rifle.RebuildVisual();
-        if ((id == PerkId.SwordEnergy || id == PerkId.SwordRift) && _sword != null && _hasSword)
+        if ((id == PerkId.SwordEnergy || id == PerkId.SwordRift || id == PerkId.SwordStorm || id == PerkId.FlameBlade)
+            && _sword != null && _hasSword)
             _sword.RebuildVisual();
 
         if (debugLogPerks)
@@ -365,8 +372,8 @@ public class ZombieGameManager : MonoBehaviour
                     + "  bulletMul=" + (Perks.BulletDamageMul * Perks.GunEvoDamageMul).ToString("F2")
                     + "  swordMul=" + (Perks.SwordDamageMul * Perks.LoadoutSwordMul * Perks.SwordEvoDamageMul).ToString("F2")
                     + "  mag=" + (_rifle != null ? _rifle.magazineSize : 0)
-                    + "  gunEvo=" + (Perks.IsOvercharge ? "overcharge" : Perks.IsPlasma ? "plasma" : "-")
-                    + "  bladeEvo=" + (Perks.IsEnergyBlade ? "energy" : Perks.IsRiftBlade ? "rift" : "-"));
+                    + "  gunEvo=" + (Perks.IsOvercharge ? "overcharge" : Perks.IsPlasma ? "plasma" : Perks.IsRailgun ? "railgun" : "-")
+                    + "  bladeEvo=" + (Perks.IsEnergyBlade ? "energy" : Perks.IsRiftBlade ? "rift" : Perks.IsStormBlade ? "storm" : "-"));
         }
 
         if (_rifle != null && _hasGun) _rifle.ApplyPerks();
@@ -407,6 +414,17 @@ public class ZombieGameManager : MonoBehaviour
                     _layer++;
                     if (_layer >= Layers.Length) EndRun(true);
                     else BeginCamp();
+                }
+            }
+
+            // 震荡波词条：战斗中定时向四周释放冲击波（拿到卡的瞬间也会先放一次）
+            if (_phase == Phase.Combat && Perks.ShockwaveInterval > 0f)
+            {
+                _shockTimer -= Time.deltaTime;
+                if (_shockTimer <= 0f)
+                {
+                    _shockTimer = Perks.ShockwaveInterval;
+                    FireShockwave();
                 }
             }
         }
@@ -517,6 +535,45 @@ public class ZombieGameManager : MonoBehaviour
                 GameSfx.PlayLightning(true);
             }
         }
+
+        // 尸爆术：击杀时尸体爆裂，波及周围僵尸（被炸死的僵尸不再连锁爆炸，防止递归清层）
+        if (!_bursting && zombie != null && Perks.CorpseBurstRadius > 0f && _spawner != null)
+        {
+            _bursting = true;
+            _spawner.DamageArea(zombie.transform.position, Perks.CorpseBurstRadius,
+                                Perks.CorpseBurstDamage, zombie, 6);
+            _bursting = false;
+            CombatFX.Explosion(zombie.ChestWorld, Perks.CorpseBurstRadius * 0.55f, CombatFX.ExplosionColor);
+            GameSfx.PlayExplosion();
+        }
+    }
+
+    /// <summary>震荡波：对周围僵尸造成伤害并向四周震退，金白冲击环 + 双手震动。</summary>
+    void FireShockwave()
+    {
+        Vector3 center = _rig != null ? _rig.transform.position : transform.position;
+        if (_spawner != null)
+        {
+            var hit = _spawner.DamageArea(center, Perks.ShockwaveRadius, Perks.ShockwaveDamage, null, 12);
+            if (hit != null)
+            {
+                for (int i = 0; i < hit.Count; i++)
+                {
+                    Vector3 dir = hit[i].transform.position - center;
+                    dir.y = 0f;
+                    if (dir.sqrMagnitude < 0.001f) dir = Vector3.forward;
+                    hit[i].Knockback(dir.normalized, Perks.ShockwaveKnockback);
+                }
+            }
+        }
+        float r = Perks.ShockwaveRadius;
+        Vector3 fxCenter = center + Vector3.up * 0.9f;
+        CombatFX.ShockRing(fxCenter, r, CombatFX.ShockColor, 0.13f, 0.42f);
+        CombatFX.ShockRing(fxCenter, r * 0.68f, Color.Lerp(CombatFX.ShockColor, Color.white, 0.4f),
+                           0.07f, 0.30f, 0.05f);
+        ShooterRig.Pulse(XRNode.LeftHand, 0.55f, 0.12f);
+        ShooterRig.Pulse(XRNode.RightHand, 0.55f, 0.12f);
+        GameSfx.PlayShockwave();
     }
 
     /// <summary>荆棘词条用：玩家受击时对攻击者反弹伤害。</summary>
