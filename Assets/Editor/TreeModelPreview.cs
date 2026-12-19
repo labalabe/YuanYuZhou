@@ -4,8 +4,8 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 
 /// <summary>
-/// 检查导入的树模型：渲三个正交视角，日志里打印包围盒。
-/// AI 导出的模型朝向经常不是"Y 向上"，先看清楚再决定旋转和缩放。
+/// 检查导入的松树模型：渲三个正交视角，日志里打印包围盒。
+/// 输出到 Builds/Preview/pine_tree_{front,side,top}.png。
 /// </summary>
 public static class TreeModelPreview
 {
@@ -17,10 +17,10 @@ public static class TreeModelPreview
     {
         EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-        var prefab = Resources.Load<GameObject>("Tree/hero_tree_uv");
+        var prefab = Resources.Load<GameObject>("Tree/pine_tree");
         if (prefab == null)
         {
-            Debug.LogError("[TreeModel] 没找到 Resources/Tree/hero_tree.obj");
+            Debug.LogError("[TreeModel] 没找到 Resources/Tree/pine_tree");
             return;
         }
 
@@ -29,15 +29,21 @@ public static class TreeModelPreview
         inst.transform.rotation = Quaternion.identity;
         inst.transform.localScale = Vector3.one;
 
+        var albedo = Resources.Load<Texture2D>("Tree/pine_albedo");
         var mat = new Material(Shader.Find("Standard"));
-        mat.color = new Color(0.42f, 0.44f, 0.26f);
-        mat.enableInstancing = true;
+        if (albedo != null)
+        {
+            mat.mainTexture = albedo;
+            mat.color = new Color(0.96f, 0.95f, 0.90f);
+            mat.SetFloat("_Glossiness", 0.04f);
+        }
+        else
+        {
+            mat.color = new Color(0.42f, 0.44f, 0.26f);
+        }
         foreach (var r in inst.GetComponentsInChildren<Renderer>())
         {
-            // 有贴图就保留（验证 UV 用），没有才替换成纯色
-            bool hasTex = r.sharedMaterial != null && r.sharedMaterial.mainTexture != null;
-            if (!hasTex) r.sharedMaterial = mat;
-            else r.sharedMaterial.mainTextureScale = Vector2.one;
+            r.sharedMaterial = mat;
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
 
@@ -49,20 +55,21 @@ public static class TreeModelPreview
             b.center.ToString("F3"), b.size.ToString("F3"), tris));
 
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-        RenderSettings.ambientLight = new Color(0.45f, 0.47f, 0.45f);
+        RenderSettings.ambientLight = new Color(0.55f, 0.42f, 0.34f);
 
         var keyGo = new GameObject("Key");
         var key = keyGo.AddComponent<Light>();
         key.type = LightType.Directional;
-        key.intensity = 1.1f;
-        keyGo.transform.rotation = Quaternion.Euler(35f, 30f, 0f);
+        key.color = new Color(1f, 0.78f, 0.52f);
+        key.intensity = 1.15f;
+        keyGo.transform.rotation = Quaternion.Euler(35f, 150f, 0f);
 
         var camGo = new GameObject("Cam");
         camGo.tag = "MainCamera";
         var cam = camGo.AddComponent<Camera>();
         cam.orthographic = true;
         cam.clearFlags = CameraClearFlags.SolidColor;
-        cam.backgroundColor = new Color(0.16f, 0.17f, 0.18f);
+        cam.backgroundColor = new Color(0.93f, 0.72f, 0.55f);
         cam.orthographicSize = Mathf.Max(b.extents.x, b.extents.y, b.extents.z) * 1.15f;
 
         string[] names = { "front_negZ", "side_posX", "top_posY" };
@@ -73,11 +80,13 @@ public static class TreeModelPreview
             new Vector3(0f, 1f, 0f),
         };
 
+        string dir = Path.Combine(Application.dataPath, "../Builds/Preview");
+        Directory.CreateDirectory(dir);
         for (int i = 0; i < 3; i++)
         {
             cam.transform.position = b.center + dirs[i] * (b.extents.magnitude * 3f + 2f);
             cam.transform.LookAt(b.center);
-            Save(cam, "E:/neat/hands_src/tree_model_" + names[i] + ".png");
+            Save(cam, Path.Combine(dir, "pine_tree_" + names[i] + ".png"));
         }
 
         Debug.Log("[TreeModel] saved 3 views");

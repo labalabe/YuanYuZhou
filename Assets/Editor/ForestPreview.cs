@@ -5,37 +5,39 @@ using UnityEngine;
 
 /// <summary>
 /// 森林外观预览：在编辑模式下跑一遍 ForestBuilder，然后手动触发一次实例化绘制，
-/// 用相机渲成 PNG。改植被/地表后先看这张图，比打包装机快得多。
+/// 用相机渲成 PNG（带落日天空盒、雾和暖色光照）。改植被/地表后先看这张图，比打包装机快得多。
 /// </summary>
 public static class ForestPreview
 {
     const int W = 1280;
     const int H = 720;
 
-    [MenuItem("Tools/ZombieForest/⑥ 渲染森林预览")]
-    public static void Render()
+    static string PreviewPath(string fileName)
     {
-        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        string dir = Path.Combine(Application.dataPath, "../Builds/Preview");
+        Directory.CreateDirectory(dir);
+        return Path.Combine(dir, fileName);
+    }
 
-        ForestBuilder.Build();
-
-        // 实例化绘制要手动触发（编辑模式下 MonoBehaviour.Update 不跑）
-        var inst = Object.FindObjectOfType<InstancedFoliage>();
-        if (inst != null) inst.DrawNow();
-
+    static Camera MakeCamera(Vector3 pos, Vector3 lookAt, float fov)
+    {
         var camGo = new GameObject("Cam");
         camGo.tag = "MainCamera";
         var cam = camGo.AddComponent<Camera>();
-        cam.fieldOfView = 70f;
+        cam.fieldOfView = fov;
         cam.nearClipPlane = 0.05f;
         cam.farClipPlane = 300f;
-        cam.clearFlags = CameraClearFlags.SolidColor;
-        cam.backgroundColor = new Color(0.56f, 0.68f, 0.62f);
+        // 天空盒/雾/光照都用 ForestBuilder.SetupEnvironment 设好的，预览才和游戏内一致
+        cam.clearFlags = CameraClearFlags.Skybox;
+        cam.transform.position = pos;
+        cam.transform.LookAt(lookAt);
+        return cam;
+    }
 
-        // 光照/雾直接用 ForestBuilder.SetupEnvironment 设好的，预览才和游戏内一致
-        // 站在中心空地往树多的方向看
-        cam.transform.position = new Vector3(0f, 1.6f, 0f);
-        cam.transform.LookAt(new Vector3(9f, 1.4f, 11f));
+    static void Capture(Camera cam, string path)
+    {
+        var inst = Object.FindObjectOfType<InstancedFoliage>();
+        if (inst != null) inst.DrawNow();
 
         var rt = new RenderTexture(W, H, 24);
         cam.targetTexture = rt;
@@ -50,9 +52,20 @@ public static class ForestPreview
         tex.Apply();
         RenderTexture.active = null;
 
-        var path = "E:/neat/hands_src/forest_preview.png";
         File.WriteAllBytes(path, tex.EncodeToPNG());
         Debug.Log("[ForestPreview] saved " + path);
+    }
+
+    [MenuItem("Tools/ZombieForest/⑥ 渲染森林预览")]
+    public static void Render()
+    {
+        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+        ForestBuilder.Build();
+
+        // 站在空地中央，顺着林道往落日方向看（VR 玩家眼高 1.6m）
+        var cam = MakeCamera(new Vector3(0f, 1.65f, -1.5f), new Vector3(0.4f, 2.4f, 12f), 70f);
+        Capture(cam, PreviewPath("forest_sunset.png"));
     }
 
     /// <summary>
@@ -66,35 +79,7 @@ public static class ForestPreview
 
         ForestBuilder.Build();
 
-        var inst = Object.FindObjectOfType<InstancedFoliage>();
-        if (inst != null) inst.DrawNow();
-
-        var camGo = new GameObject("Cam");
-        camGo.tag = "MainCamera";
-        var cam = camGo.AddComponent<Camera>();
-        cam.fieldOfView = 55f;
-        cam.nearClipPlane = 0.05f;
-        cam.farClipPlane = 400f;
-        cam.clearFlags = CameraClearFlags.SolidColor;
-        cam.backgroundColor = new Color(0.56f, 0.68f, 0.62f);
-
-        cam.transform.position = new Vector3(-2.5f, 2.6f, -3.5f);
-        cam.transform.LookAt(new Vector3(15f, 1.6f, 24f));
-
-        var rt = new RenderTexture(W, H, 24);
-        cam.targetTexture = rt;
-        cam.Render();
-        if (inst != null) inst.DrawNow();
-        cam.Render();
-
-        RenderTexture.active = rt;
-        var tex = new Texture2D(W, H, TextureFormat.RGB24, false);
-        tex.ReadPixels(new Rect(0, 0, W, H), 0, 0);
-        tex.Apply();
-        RenderTexture.active = null;
-
-        var path = "E:/neat/hands_src/forest_preview_wide.png";
-        File.WriteAllBytes(path, tex.EncodeToPNG());
-        Debug.Log("[ForestPreview] saved " + path);
+        var cam = MakeCamera(new Vector3(-1.6f, 2.4f, -3.2f), new Vector3(0.6f, 2.8f, 18f), 62f);
+        Capture(cam, PreviewPath("forest_sunset_wide.png"));
     }
 }
