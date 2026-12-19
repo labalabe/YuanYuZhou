@@ -87,6 +87,8 @@ public class Zombie : MonoBehaviour
     static GameObject[] _typeModelPrefabs;
     static GameObject _oldModelPrefab;
     static Material[] _typeMats;
+    static Mesh[] _typeMeshes;
+    static ZombieRig.RigParams[] _typeRigs;
     static bool _modelChecked;
 
     Transform _player;
@@ -105,9 +107,11 @@ public class Zombie : MonoBehaviour
 
     // Articulated body parts (procedural fallback only).
     Transform _legL, _legR, _armL, _armR, _torso;
-    // Imported mesh root, bobbed and rolled to fake a walking gait.
+    // Imported mesh root: swayed / leaned by transform, limbs animated in ZombieWalk shader.
     Transform _modelRoot;
     float _walkPhase;
+    float _walkBlend;
+    MaterialPropertyBlock _walkBlock;
     float _walkAmp = 34f;
 
     // Obstacle avoidance state.
@@ -181,7 +185,23 @@ public class Zombie : MonoBehaviour
         }
     }
 
-    /// <summary>按类型取材质：共用一张漫反射贴图，用 color 微调色调区分三种僵尸。</summary>
+    /// <summary>按类型取步态网格：给没有骨骼的模型烘焙腿/手臂/小腿权重（每个类型只做一次）。</summary>
+    static Mesh RiggedMesh(int ti)
+    {
+        if (_typeMeshes == null)
+        {
+            _typeMeshes = new Mesh[3];
+            _typeRigs = new ZombieRig.RigParams[3];
+        }
+        if (_typeMeshes[ti] != null) return _typeMeshes[ti];
+        if (_typeModelPrefabs == null || _typeModelPrefabs[ti] == null) return null;
+        var mf = _typeModelPrefabs[ti].GetComponentInChildren<MeshFilter>();
+        if (mf == null || mf.sharedMesh == null) return null;
+        _typeMeshes[ti] = ZombieRig.Bake(mf.sharedMesh, ti, out _typeRigs[ti]);
+        return _typeMeshes[ti];
+    }
+
+    /// <summary>按类型取材质：共用漫反射贴图 + 程序化步态着色器，用 color 微调色调区分三种僵尸。</summary>
     static Material TypeMaterial(ZombieType type)
     {
         int i = Mathf.Clamp((int)type, 0, 2);
@@ -189,11 +209,32 @@ public class Zombie : MonoBehaviour
         if (_typeMats[i] != null) return _typeMats[i];
 
         var tex = Resources.Load<Texture2D>("Zombie/zombie_new_albedo");
-        var mat = new Material(Shader.Find("Standard"));
-        mat.mainTexture = tex;
-        mat.color = TypeTint[i];
-        mat.SetFloat("_Glossiness", 0.12f);
-        mat.SetFloat("_Metallic", 0f);
+        var walkShader = Shader.Find("ZombieForest/ZombieWalk");
+        Material mat;
+        if (walkShader != null && _typeRigs != null)
+        {
+            mat = new Material(walkShader);
+            mat.mainTexture = tex;
+            mat.color = TypeTint[i];
+            mat.SetFloat("_Glossiness", 0.12f);
+            mat.SetFloat("_Metallic", 0f);
+            var rp = _typeRigs[i];
+            mat.SetFloat("_HipY", rp.hipY);
+            mat.SetFloat("_KneeY", rp.kneeY);
+            mat.SetFloat("_HipZ", rp.hipZ);
+            mat.SetFloat("_LegLen", rp.legLen);
+            mat.SetFloat("_ShoulderY", rp.shoulderY);
+            mat.SetFloat("_ShoulderZ", rp.shoulderZ);
+        }
+        else
+        {
+            // 兜底：着色器缺失时退回静态 Standard 材质（仍保留躯干摆动）
+            mat = new Material(Shader.Find("Standard"));
+            mat.mainTexture = tex;
+            mat.color = TypeTint[i];
+            mat.SetFloat("_Glossiness", 0.12f);
+            mat.SetFloat("_Metallic", 0f);
+        }
         _typeMats[i] = mat;
         return mat;
     }
@@ -223,6 +264,14 @@ public class Zombie : MonoBehaviour
             inst.transform.localRotation = Quaternion.identity;
             float h = targetHeight * TypeInfo[ti].HeightMul;
             inst.transform.localScale = Vector3.one * (h / ModelHeight);
+
+            // 换成带步态权重的网格副本（uv2/uv3/uv4），所有同类型僵尸共用
+            var rigged = RiggedMesh(ti);
+            if (rigged != null)
+            {
+                foreach (var mf in inst.GetComponentsInChildren<MeshFilter>())
+                    if (mf.sharedMesh != null) mf.sharedMesh = rigged;
+            }
 
             var mat = TypeMaterial(type);
             foreach (var r in inst.GetComponentsInChildren<Renderer>())
@@ -466,12 +515,15 @@ public class Zombie : MonoBehaviour
         transform.rotation = Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
         transform.localScale = Vector3.one;
         if (_torso != null) _torso.localPosition = Vector3.zero;
+        _walkBlend = 0f;
         if (_modelRoot != null)
         {
             _modelRoot.localPosition = Vector3.zero;
             _modelRoot.localRotation = Quaternion.identity;
         }
         gameObject.SetActive(true);
+        // 出场先摆正到站立 A-pose（步态参数清零，避免复用上一局残留的相位/摆动）
+        ApplyWalkPose(_walkPhase, 0f, 0.4f);
         if (_bodyCol != null) _bodyCol.enabled = true;
         if (_headCol != null) _headCol.enabled = true;
     }
@@ -502,12 +554,14 @@ public class Zombie : MonoBehaviour
         float dist = toPlayer.magnitude;
 
         Vector3 moveDir = Vector3.zero;
+        float actualSpeed = 0f;
         if (dist > 0.01f)
         {
             Vector3 dir = toPlayer / dist;
             moveDir = ChooseMoveDir(dir);
             if (moveDir.sqrMagnitude > 0.001f)
             {
+                actualSpeed = _speed;
                 var p = transform.position + moveDir * (_speed * Time.deltaTime);
                 p.y = ForestBuilder.TerrainHeight(p.x, p.z);
                 transform.position = p;
@@ -515,7 +569,7 @@ public class Zombie : MonoBehaviour
                     Quaternion.LookRotation(moveDir), 6f * Time.deltaTime);
             }
         }
-        AnimateWalk(moveDir.sqrMagnitude > 0.001f);
+        AnimateWalk(moveDir.sqrMagnitude > 0.001f, actualSpeed);
 
         _attackTimer -= Time.deltaTime;
         if (dist < 1.35f && _attackTimer <= 0f)
@@ -568,20 +622,38 @@ public class Zombie : MonoBehaviour
         return Quaternion.Euler(0f, 180f, 0f) * dir; // fully boxed in: turn around
     }
 
-    /// Alternating leg swing + torso bob, phase driven by speed (steps, not slide).
-    /// The imported mesh has no skeleton, so it gets a step bob plus a hip roll
-    /// that reads as weight shifting from one foot to the other.
-    void AnimateWalk(bool walking)
+    /// <summary>
+    /// 拟人化步行：四肢摆动在 ZombieWalk 顶点着色器里做（髋摆、膝弯、反向摆臂、支撑脚贴地下沉），
+    /// 这里负责步频计算与躯干重心（前倾、左右换重心、髋部扭转）。
+    /// _walkSpeed 为本帧实际水平移动速度。
+    /// </summary>
+    void AnimateWalk(bool walking, float speed)
     {
         if (_modelRoot != null)
         {
-            if (walking) _walkPhase += (_speed * 3.6f + 1.2f) * Time.deltaTime;
-            float s = walking ? Mathf.Sin(_walkPhase) : 0f;
-            float stepBob = walking ? Mathf.Abs(s) * 0.05f : 0f;   // two steps per cycle
-            float roll = walking ? s * 6f : 0f;                    // side-to-side weight shift
-            float lean = walking ? 4f : 0f;                        // shamble forward
-            _modelRoot.localPosition = new Vector3(0f, stepBob, 0f);
-            _modelRoot.localRotation = Quaternion.Euler(lean, 0f, roll);
+            float dt = Time.deltaTime;
+            float height = targetHeight * TypeInfo[(int)Type].HeightMul;
+            // 步幅随速度略变；步频 = 速度 / 单步长，让脚的向后速度与地面移动基本一致（不再滑冰）
+            float stride = Mathf.Lerp(0.30f, 0.46f, Mathf.InverseLerp(0.45f, 1.15f, speed));
+            float legLen = 0.50f * height;
+            float stepLen = Mathf.Max(0.25f, 2f * legLen * Mathf.Sin(stride));
+            float cycleRate = Mathf.Clamp(speed / stepLen, 0.45f, 2.1f);
+
+            _walkBlend = Mathf.MoveTowards(_walkBlend, walking ? 1f : 0f, dt * 4.5f);
+            if (walking || _walkBlend > 0.001f)
+                _walkPhase += cycleRate * Mathf.PI * 2f * dt;
+            if (_walkPhase > Mathf.PI * 2f) _walkPhase -= Mathf.PI * 2f;
+
+            float s = Mathf.Sin(_walkPhase);
+            float blend = _walkBlend;
+            // 躯干：微微前倾；双脚分开时略压深一点，重心左右转移 + 髋部反向小幅扭转
+            _modelRoot.localPosition = Vector3.zero;
+            _modelRoot.localRotation = Quaternion.Euler(
+                5.5f * blend + Mathf.Abs(s) * 1.5f * blend,
+                s * 3.0f * blend,
+                -s * 2.6f * blend);
+
+            ApplyWalkPose(_walkPhase, blend, stride);
             return;
         }
 
@@ -602,6 +674,18 @@ public class Zombie : MonoBehaviour
             _armL.localRotation = Quaternion.Euler(-72f + sway, 0f, 8f);
             _armR.localRotation = Quaternion.Euler(-72f - sway, 0f, -8f);
         }
+    }
+
+    /// <summary>把本帧步态参数通过 MaterialPropertyBlock 交给 ZombieWalk 着色器（每个僵尸相位独立）。</summary>
+    void ApplyWalkPose(float phase, float amount, float stride)
+    {
+        if (_renderers == null || _renderers.Length == 0) return;
+        if (_walkBlock == null) _walkBlock = new MaterialPropertyBlock();
+        _walkBlock.SetFloat("_WalkPhase", phase);
+        _walkBlock.SetFloat("_WalkAmt", amount);
+        _walkBlock.SetFloat("_StrideAngle", stride);
+        for (int i = 0; i < _renderers.Length; i++)
+            if (_renderers[i] != null) _renderers[i].SetPropertyBlock(_walkBlock);
     }
 
     void RestoreMaterials()
