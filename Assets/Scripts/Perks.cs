@@ -7,13 +7,13 @@ public enum PerkId
     // --- 普通：通用 ---
     Lifesteal, IronSkin, Dodge, Regen, Swift, Crit,
     // --- 普通：枪系 ---
-    Pierce, DoubleShot, MagSize, FastReload, ExplosiveRounds, FrostShot,
+    Pierce, DoubleShot, MagSize, FastReload, ExplosiveRounds, FrostShot, HawkEye, Scavenger,
     // --- 普通：刀系 ---
-    SwordEnchant, SwiftStrike, BladeReach, FlameBlade,
+    SwordEnchant, SwiftStrike, BladeReach, FlameBlade, Executioner,
     // --- 稀有：通用 ---
-    Berserk, Thorns, Chain, CorpseBurst, Shockwave,
+    Berserk, Thorns, Chain, CorpseBurst, Shockwave, TimeField, Meteor, FrostNova,
     // --- 稀有：枪系 ---
-    AmmoRegen,
+    AmmoRegen, Ricochet,
     // --- 稀有：刀系 ---
     SwordWave, Boomerang,
     // --- 史诗：武器进化（同一把武器只能选一条线）---
@@ -67,12 +67,15 @@ public static class Perks
         new Def(PerkId.FastReload,   "快换",   "换弹时间 -40%",     Rarity.Common, PerkPool.Gun),
         new Def(PerkId.ExplosiveRounds, "爆裂弹", "命中引发小范围爆炸", Rarity.Common, PerkPool.Gun),
         new Def(PerkId.FrostShot,    "冰霜弹", "命中减速 40% 2.5秒", Rarity.Common, PerkPool.Gun),
+        new Def(PerkId.HawkEye,      "鹰眼",   "爆头伤害 +60%",     Rarity.Common, PerkPool.Gun),
+        new Def(PerkId.Scavenger,    "拾荒者", "击杀 25% 概率补 1 发", Rarity.Common, PerkPool.Gun),
 
         // 普通 · 刀系
         new Def(PerkId.SwordEnchant, "附魔",   "刀伤 +40%",        Rarity.Common, PerkPool.Sword),
         new Def(PerkId.SwiftStrike,  "疾斩",   "挥砍速度 +22%",     Rarity.Common, PerkPool.Sword),
         new Def(PerkId.BladeReach,   "刃域",   "挥砍范围 +18%",     Rarity.Common, PerkPool.Sword),
         new Def(PerkId.FlameBlade,   "烈焰附魔", "命中点燃 持续灼烧",   Rarity.Common, PerkPool.Sword),
+        new Def(PerkId.Executioner,  "处决",   "残血僵尸 刀伤+60%", Rarity.Common, PerkPool.Sword),
 
         // 稀有 · 通用
         new Def(PerkId.Berserk,      "狂怒",   "血越少 伤害越高",   Rarity.Rare,   PerkPool.Shared),
@@ -80,9 +83,13 @@ public static class Perks
         new Def(PerkId.Chain,        "连锁",   "击杀时向周围放电",  Rarity.Rare,   PerkPool.Shared),
         new Def(PerkId.CorpseBurst,  "尸爆术", "击杀时尸体爆裂",    Rarity.Rare,   PerkPool.Shared),
         new Def(PerkId.Shockwave,    "震荡波", "每 6 秒震退周围僵尸", Rarity.Rare,  PerkPool.Shared),
+        new Def(PerkId.TimeField,    "时缓力场", "每 8 秒减速周围僵尸", Rarity.Rare, PerkPool.Shared),
+        new Def(PerkId.Meteor,       "天火陨石", "每 8 秒天降火球",   Rarity.Rare,   PerkPool.Shared),
+        new Def(PerkId.FrostNova,    "冰霜新星", "被咬时冰封周围僵尸", Rarity.Rare,  PerkPool.Shared),
 
         // 稀有 · 枪系
         new Def(PerkId.AmmoRegen,    "弹药再生", "每秒自动回 1 发",  Rarity.Rare,   PerkPool.Gun),
+        new Def(PerkId.Ricochet,     "弹跳弹", "命中后弹向附近僵尸",  Rarity.Rare,   PerkPool.Gun),
 
         // 稀有 · 刀系
         new Def(PerkId.SwordWave,    "剑气",   "挥刀射出飞行剑气",  Rarity.Rare,   PerkPool.Sword),
@@ -221,6 +228,38 @@ public static class Perks
     public static float ShockwaveRadius { get { return 3.8f; } }
     public static float ShockwaveDamage { get { return 26f * Mathf.Max(1, Count(PerkId.Shockwave)); } }
     public static float ShockwaveKnockback { get { return 9f; } }
+
+    /// <summary>鹰眼（枪）：爆头伤害倍率。</summary>
+    public static float HeadshotMul { get { return Has(PerkId.HawkEye) ? 1.6f : 1f; } }
+
+    /// <summary>拾荒者（枪）：击杀概率补 1 发弹药。</summary>
+    public static float ScavengerChance { get { return Has(PerkId.Scavenger) ? 0.25f : 0f; } }
+
+    /// <summary>处决（刀）：对残血（<50%）僵尸的刀伤倍率。</summary>
+    public static float ExecuteMul { get { return Has(PerkId.Executioner) ? 1.6f : 1f; } }
+
+    /// <summary>弹跳弹（枪）：命中后向附近僵尸弹跳（金色电弧）。</summary>
+    public static bool HasRicochet { get { return Has(PerkId.Ricochet); } }
+    public static float RicochetFrac { get { return 0.55f; } }
+    public static float RicochetRange { get { return 3.2f; } }
+    public static int RicochetHops { get { return 2; } }
+
+    /// <summary>时缓力场（通用）：定时减速周围僵尸（紫环）。</summary>
+    public static float TimeFieldInterval { get { return Has(PerkId.TimeField) ? 8f : 0f; } }
+    public static float TimeFieldRadius { get { return 4.2f; } }
+    public static float TimeFieldSlow { get { return 0.50f; } }
+    public static float TimeFieldDuration { get { return 3f; } }
+
+    /// <summary>天火陨石（通用）：定时天降火球轰击随机僵尸。</summary>
+    public static float MeteorInterval { get { return Has(PerkId.Meteor) ? 8f : 0f; } }
+    public static float MeteorRadius { get { return 2.6f; } }
+    public static float MeteorDamage { get { return 60f; } }
+
+    /// <summary>冰霜新星（通用）：被咬时冰封（减速）周围僵尸。</summary>
+    public static float FrostNovaRadius { get { return Has(PerkId.FrostNova) ? 3.5f : 0f; } }
+    public static float FrostNovaSlow { get { return 0.40f; } }
+    public static float FrostNovaDuration { get { return 3f; } }
+    public static float FrostNovaCooldown { get { return 1.5f; } }
 
     /// <summary>
     /// 玩家当前血量比例，由 ZombieGameManager 每帧写入。

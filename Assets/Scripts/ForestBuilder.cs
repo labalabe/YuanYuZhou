@@ -9,7 +9,10 @@ using UnityEngine.Rendering;
 /// </summary>
 public static class ForestBuilder
 {
-    public const float HalfSize = 30f;
+    /// <summary>地形半边长（米）。2026-12-19 从 30 扩到 44：可探索面积约 2.1 倍。</summary>
+    public const float HalfSize = 44f;
+    /// <summary>玩家可走到的最远坐标（距边界留 2m 缓冲，防止走出地形）。</summary>
+    public const float MoveLimit = HalfSize - 2f;
     public static readonly List<Vector3> TreePositions = new List<Vector3>();
     // Blocking rocks: (x, z, y, blockingRadius). Only rocks big enough to matter.
     public static readonly List<Vector4> RockObstacles = new List<Vector4>();
@@ -18,9 +21,14 @@ public static class ForestBuilder
     static Material _grassLow, _grassMid, _hillTop, _distantHill;
     static Mesh _trunkMesh, _broadCrownMesh, _coniferCrownMesh, _blobMesh, _rockMesh, _hillMesh;
 
-    // 树模型（Resources/Tree/pine_tree.obj：用户提供的松树模型减面到 4500 面，高度归一化为 1.0）
+    // 树模型（Resources/Tree/pine_tree.obj：用户提供的松树模型减面到 2400 面，高度归一化为 1.0）
     static GameObject _treePrefab;
+    static Mesh _treeMesh;
     static Material[] _treeMats, _treeMatsAlt;
+
+    // 树改用 GPU Instancing 渲染（每棵树只留一个树干碰撞体），矩阵按主/金两种材质分批
+    static readonly List<Matrix4x4> _treeMainInst = new List<Matrix4x4>();
+    static readonly List<Matrix4x4> _treeAltInst = new List<Matrix4x4>();
 
     // 面片植被的实例矩阵：树按「正面/侧面」两批，草按 16 张贴图分桶，灌木单独一批（绿色蕨类）
     static readonly List<Matrix4x4> _treeFront = new List<Matrix4x4>();
@@ -45,6 +53,8 @@ public static class ForestBuilder
         Foliage.Load();
         _treeFront.Clear();
         _treeSide.Clear();
+        _treeMainInst.Clear();
+        _treeAltInst.Clear();
         _grassInst = new List<Matrix4x4>[Mathf.Max(1, Foliage.GrassCount)];
         for (int i = 0; i < _grassInst.Length; i++) _grassInst[i] = new List<Matrix4x4>();
         _bushInst = new List<Matrix4x4>[Mathf.Max(1, Foliage.GrassCount)];
@@ -74,11 +84,19 @@ public static class ForestBuilder
         float r = Mathf.Sqrt(x * x + z * z);
         float blend = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((r - 9f) / 16f));
         float h = 0f;
+        // 内圈丘陵（半径 30m 内，原样保留）
         h += Hill(x, z, -20f, -18f, 9f, 3.4f);
         h += Hill(x, z, 21f, -14f, 10f, 4.2f);
         h += Hill(x, z, -22f, 19f, 9f, 3.1f);
         h += Hill(x, z, 18f, 21f, 11f, 3.8f);
         h += Hill(x, z, 0f, -27f, 10f, 2.6f);
+        // 外圈丘陵（扩图新增，44m 边界内的起伏）
+        h += Hill(x, z, -36f, -27f, 13f, 4.4f);
+        h += Hill(x, z, 38f, -25f, 14f, 4.8f);
+        h += Hill(x, z, -37f, 29f, 13f, 4.0f);
+        h += Hill(x, z, 34f, 35f, 15f, 4.6f);
+        h += Hill(x, z, -3f, 42f, 13f, 3.2f);
+        h += Hill(x, z, 2f, -43f, 14f, 3.6f);
         h += 0.30f * (Mathf.Sin(x * 0.28f) * Mathf.Cos(z * 0.31f) + 1f);
         return h * blend;
     }
@@ -88,7 +106,7 @@ public static class ForestBuilder
         // 暖桃色雾霭：远处树干逐层淡进落日余晖里，扁平插画式的空气透视
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.Exponential;
-        RenderSettings.fogDensity = 0.0155f;
+        RenderSettings.fogDensity = 0.0135f;
         RenderSettings.fogColor = FogColor;
         RenderSettings.ambientMode = AmbientMode.Flat;
         RenderSettings.ambientLight = AmbientColor;
@@ -261,12 +279,14 @@ public static class ForestBuilder
 
     static void CreateSharedAssets()
     {
-        // 树模型：用户提供的松树模型（Resources/Tree/pine_tree.obj：base.obj 减面 4500 面，高度归一化为 1.0）
+        // 树模型：用户提供的松树模型（Resources/Tree/pine_tree.obj：base.obj 减面 2400 面，高度归一化为 1.0）
         _treePrefab = Resources.Load<GameObject>("Tree/pine_tree");
+        _treeMesh = null;
         if (_treePrefab != null)
         {
             var mf = _treePrefab.GetComponentInChildren<MeshFilter>();
-            int subs = (mf != null && mf.sharedMesh != null) ? mf.sharedMesh.subMeshCount : 1;
+            if (mf != null && mf.sharedMesh != null) _treeMesh = mf.sharedMesh;
+            int subs = (_treeMesh != null) ? _treeMesh.subMeshCount : 1;
             _treeMats = new Material[subs];
             _treeMatsAlt = new Material[subs];
             var main = PineMaterial(new Color(0.97f, 1.00f, 0.97f));   // 松树：深绿针叶+暖棕树干
@@ -382,7 +402,8 @@ public static class ForestBuilder
     // ---------------------------------------------------------------- ground
     static void BuildGround()
     {
-        const int N = 64;
+        // 88×88m 地形（原 60×60m）：88 段网格，格距约 1m
+        const int N = 88;
         float step = HalfSize * 2f / N;
         var verts = new List<Vector3>((N + 1) * (N + 1));
         var uvs = new List<Vector2>((N + 1) * (N + 1));
@@ -401,7 +422,7 @@ public static class ForestBuilder
             {
                 int a = j * row + i, b = a + 1, c = a + row, d = c + 1;
                 float h = (verts[a].y + verts[b].y + verts[c].y + verts[d].y) * 0.25f;
-                var list = h < 0.65f ? low : (h < 1.9f ? mid : high);
+                var list = h < 0.85f ? low : (h < 2.4f ? mid : high);
                 list.Add(a); list.Add(c); list.Add(b);
                 list.Add(b); list.Add(c); list.Add(d);
             }
@@ -451,7 +472,7 @@ public static class ForestBuilder
         if (tex == null) return;
 
         const float zMin = -HalfSize + 1f, zMax = HalfSize - 1f;
-        const int segs = 120;
+        const int segs = 150;
         var verts = new List<Vector3>((segs + 1) * 2);
         var uvs = new List<Vector2>((segs + 1) * 2);
         var normals = new List<Vector3>((segs + 1) * 2);
@@ -473,7 +494,7 @@ public static class ForestBuilder
             r.y = TerrainHeight(r.x, r.z) + 0.03f;
 
             verts.Add(l); verts.Add(r);
-            uvs.Add(new Vector2(0f, t * 16f)); uvs.Add(new Vector2(1f, t * 16f));
+            uvs.Add(new Vector2(0f, t * 24f)); uvs.Add(new Vector2(1f, t * 24f));
             normals.Add(Vector3.up); normals.Add(Vector3.up);
             if (i < segs)
             {
@@ -517,10 +538,11 @@ public static class ForestBuilder
     // ---------------------------------------------------------------- trees
     static void BuildTrees()
     {
-        for (int i = 0; i < 130; i++)
+        // 扩图后 88×88m：树从 130 增到 230 棵（150 棵林内随机 + 80 棵边界环）
+        for (int i = 0; i < 230; i++)
         {
             Vector3 pos;
-            if (i < 96)
+            if (i < 150)
             {
                 int guard = 0;
                 do
@@ -532,7 +554,7 @@ public static class ForestBuilder
             }
             else
             {
-                float a = (i - 96) / 34f * Mathf.PI * 2f;
+                float a = (i - 150) / 80f * Mathf.PI * 2f;
                 pos = new Vector3(Mathf.Cos(a) * (HalfSize - 1.5f), 0f,
                                   Mathf.Sin(a) * (HalfSize - 1.5f));
                 if (OnPath(pos.x, pos.z, 1.0f)) continue;
@@ -554,6 +576,24 @@ public static class ForestBuilder
         float widthMul = Random.Range(0.82f, 1.15f);
         float yaw = Random.Range(0f, 360f);
         var pos = new Vector3(hPos.x, TerrainHeight(hPos.x, hPos.z) - 0.05f, hPos.z);
+
+        // 优化：树用 GPU Instancing 批量绘制（2 个批次代替 200+ 个 MeshRenderer / draw call），
+        // 每棵树只保留一个树干胶囊碰撞体。
+        if (_treeMesh != null && _treeMesh.subMeshCount == 1 && _treeMats != null && _treeMats[0] != null)
+        {
+            var treeMtx = Matrix4x4.TRS(pos, Quaternion.Euler(0f, yaw, 0f),
+                                        new Vector3(height * widthMul, height, height * widthMul));
+            if (altColor) _treeAltInst.Add(treeMtx);
+            else _treeMainInst.Add(treeMtx);
+
+            var colGo = new GameObject("Tree Trunk Collider");
+            colGo.transform.position = pos;
+            var cc = colGo.AddComponent<CapsuleCollider>();
+            cc.radius = 0.036f * height;      // 世界半径 ≈ 0.036 × 树高（约 0.3~0.6m）
+            cc.height = 0.55f * height;       // 世界高度 ≈ 0.55 × 树高
+            cc.center = new Vector3(0f, cc.height * 0.5f, 0f);
+            return;
+        }
 
         if (_treePrefab != null)
         {
@@ -598,7 +638,7 @@ public static class ForestBuilder
     static void BuildBushesAndRocks()
     {
         // 灌木：用蕨类/阔叶草贴图放大并染成绿色，形成参考图前景的绿色蕨丛
-        for (int i = 0; i < 120; i++)
+        for (int i = 0; i < 190; i++)
         {
             float x = Random.Range(-HalfSize + 1f, HalfSize - 1f);
             float z = Random.Range(-HalfSize + 1f, HalfSize - 1f);
@@ -607,34 +647,71 @@ public static class ForestBuilder
             AddBushCard(x, z, Random.Range(0.85f, 1.65f));
         }
 
-        for (int i = 0; i < 45; i++)
+        // 岩石优化：视觉部分全部合并成 1 个网格（2 个 submesh：岩石 + 顶部苔藓），
+        // 只有够大的石头保留独立碰撞体（纯碰撞、无渲染），避免 70+ 个 MeshRenderer 的 draw call。
+        var rockMtx = new List<Matrix4x4>(75);
+        for (int i = 0; i < 75; i++)
         {
             float x = Random.Range(-HalfSize + 1f, HalfSize - 1f);
             float z = Random.Range(-HalfSize + 1f, HalfSize - 1f);
             if (OnPath(x, z, 0.7f)) continue;
-            // Real-volume rocks: chunky irregular mesh sitting on the ground with
-            // roughly the bottom third sunk in, most of the mass visible.
             float s = Random.Range(0.42f, 1.10f);
-            var rock = new GameObject("Rock");
-            rock.transform.position = new Vector3(x, TerrainHeight(x, z) + 0.45f * s, z);
-            rock.transform.rotation = Quaternion.Euler(Random.Range(-16f, 16f),
-                                                       Random.Range(0f, 360f), Random.Range(-16f, 16f));
-            rock.transform.localScale = new Vector3(s * Random.Range(0.85f, 1.15f),
-                                                     s * Random.Range(0.8f, 1.1f),
-                                                     s * Random.Range(0.85f, 1.15f));
-            rock.AddComponent<MeshFilter>().sharedMesh = _rockMesh;
-            // 两个子网格：岩石 + 顶部苔藓
-            rock.AddComponent<MeshRenderer>().sharedMaterials = new[] { _rockMat, _mossMat };
+            Vector3 pos = new Vector3(x, TerrainHeight(x, z) + 0.45f * s, z);
+            Quaternion rot = Quaternion.Euler(Random.Range(-16f, 16f),
+                                              Random.Range(0f, 360f), Random.Range(-16f, 16f));
+            Vector3 sc = new Vector3(s * Random.Range(0.85f, 1.15f),
+                                     s * Random.Range(0.8f, 1.1f),
+                                     s * Random.Range(0.85f, 1.15f));
+            rockMtx.Add(Matrix4x4.TRS(pos, rot, sc));
 
             if (s > 0.55f)
             {
                 // Solid rocks the player can bump into and zombies must walk around.
-                var col = rock.AddComponent<SphereCollider>();
+                var colGo = new GameObject("Rock Collider");
+                colGo.transform.position = pos;
+                var col = colGo.AddComponent<SphereCollider>();
                 col.center = Vector3.zero;
-                col.radius = 0.9f; // local mesh units; world radius ~0.9*s
-                RockObstacles.Add(new Vector4(x, z, rock.transform.position.y, 0.85f * s));
+                col.radius = 1.0f * s; // 世界半径 ≈ s
+                RockObstacles.Add(new Vector4(x, z, pos.y, 0.85f * s));
             }
         }
+
+        if (rockMtx.Count > 0)
+        {
+            var mesh = CombineMultiSub(_rockMesh, rockMtx);
+            if (mesh != null)
+            {
+                var go = new GameObject("Rocks Merged");
+                go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                // 两个子网格：岩石 + 顶部苔藓
+                go.AddComponent<MeshRenderer>().sharedMaterials = new[] { _rockMat, _mossMat };
+            }
+        }
+    }
+
+    /// <summary>把同一网格的所有子网格按变换批量合并成一个多子网格网格（如 70 块岩石 → 1 个 MeshRenderer）。</summary>
+    static Mesh CombineMultiSub(Mesh src, List<Matrix4x4> xforms)
+    {
+        if (src == null || xforms == null || xforms.Count == 0) return null;
+        int subs = src.subMeshCount;
+        if (subs == 1) return Combine(src.name + " Merged", src, xforms.ToArray());
+
+        var finalCi = new CombineInstance[subs];
+        for (int s = 0; s < subs; s++)
+        {
+            var subCi = new CombineInstance[xforms.Count];
+            for (int i = 0; i < xforms.Count; i++)
+                subCi[i] = new CombineInstance { mesh = src, subMeshIndex = s, transform = xforms[i] };
+            var part = new Mesh { name = src.name + "_sub" + s };
+            part.indexFormat = IndexFormat.UInt32;
+            part.CombineMeshes(subCi, true, true);
+            finalCi[s] = new CombineInstance { mesh = part, subMeshIndex = 0, transform = Matrix4x4.identity };
+        }
+        var m = new Mesh { name = src.name + " Merged" };
+        m.indexFormat = IndexFormat.UInt32;
+        m.CombineMeshes(finalCi, false, true);
+        m.RecalculateBounds();
+        return m;
     }
 
     // ---------------------------------------------------------------- ground cover
@@ -644,7 +721,7 @@ public static class ForestBuilder
     /// </summary>
     static void BuildGroundCover()
     {
-        const int n = 2000;
+        const int n = 3000;
         for (int i = 0; i < n; i++)
         {
             float x = Random.Range(-HalfSize + 0.5f, HalfSize - 0.5f);
@@ -679,6 +756,14 @@ public static class ForestBuilder
         var go = new GameObject("Foliage Instanced");
         var inst = go.AddComponent<InstancedFoliage>();
 
+        // 树：同一个网格按主色 / 金色分两批 instanced 绘制（单 submesh，每批最多 1023 棵）
+        if (_treeMesh != null && _treeMesh.subMeshCount == 1 && _treeMats != null && _treeMats.Length > 0
+            && _treeMats[0] != null)
+        {
+            inst.Add(_treeMesh, _treeMats[0], _treeMainInst);
+            inst.Add(_treeMesh, _treeMatsAlt[0], _treeAltInst);
+        }
+
         if (Foliage.TreeFront != null)
             inst.Add(Foliage.Card(Foliage.TreeFront), Foliage.Cutout(Foliage.TreeFront, TreeTint), _treeFront);
         if (Foliage.TreeSide != null)
@@ -708,26 +793,29 @@ public static class ForestBuilder
 
     static void BuildDistantHills()
     {
-        // 近一圈 + 更远一圈剪影，配合暖雾做出参考图里层层叠叠的远山
-        for (int ring = 0; ring < 2; ring++)
+        // 扩图后远山整体外移；两圈剪影合并成一个网格（1 个 draw call）
+        var xfs = new List<Matrix4x4>(24);
+        for (int ring = 1; ring >= 0; ring--)
         {
-            int count = ring == 0 ? 9 : 7;
-            float baseDist = ring == 0 ? 50f : 74f;
-            float baseY = ring == 0 ? -3.8f : -5.6f;
+            int count = ring == 0 ? 10 : 8;
+            float baseDist = ring == 0 ? 68f : 98f;
+            float baseY = ring == 0 ? -4.5f : -6.5f;
             for (int i = 0; i < count; i++)
             {
                 float a = i * Mathf.PI * 2f / count + 0.2f + ring * 0.35f;
-                float dist = baseDist + (i % 3) * (ring == 0 ? 4f : 5f);
+                float dist = baseDist + (i % 3) * (ring == 0 ? 5f : 7f);
                 float x = Mathf.Cos(a) * dist, z = Mathf.Sin(a) * dist;
-                var hill = new GameObject("Distant Hill");
-                hill.transform.position = new Vector3(x, baseY, z);
-                hill.transform.localScale = new Vector3(20f + (i % 3) * 5f,
-                                                         7.5f + (i % 4) * 2f,
-                                                         20f + (i % 3) * 5f);
-                hill.AddComponent<MeshFilter>().sharedMesh = _hillMesh;
-                hill.AddComponent<MeshRenderer>().sharedMaterial = _distantHill;
+                float sx = (ring == 0 ? 26f : 36f) + (i % 3) * 5f;
+                float sy = (ring == 0 ? 10f : 14f) + (i % 4) * 2.2f;
+                xfs.Add(Matrix4x4.TRS(new Vector3(x, baseY, z), Quaternion.identity,
+                                      new Vector3(sx, sy, sx)));
             }
         }
+
+        var mesh = Combine("Distant Hills", _hillMesh, xfs.ToArray());
+        var go = new GameObject("Distant Hills");
+        go.AddComponent<MeshFilter>().sharedMesh = mesh;
+        go.AddComponent<MeshRenderer>().sharedMaterial = _distantHill;
     }
 
     public static bool IsBlocked(Vector3 pos)

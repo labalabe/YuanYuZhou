@@ -23,7 +23,9 @@ public static class Foliage
 
     public static void Load()
     {
-        if (_loaded) return;
+        // 静态引用失效时重新加载（例如编辑器里先跑过森林预览、未重载域直接进 Play，
+        // 此时 _loaded 仍为 true 但贴图引用已失效，会导致整个森林退化成空地）
+        if (_loaded && Grass != null && Grass.Length > 0 && Ground != null && TreeFront != null) return;
         _loaded = true;
 
         var all = Resources.LoadAll<Texture2D>("Foliage");

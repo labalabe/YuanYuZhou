@@ -12,6 +12,8 @@ public static class CombatFX
     public static readonly Color ShockColor     = new Color(1f, 0.86f, 0.46f);
     public static readonly Color StormColor     = new Color(1f, 0.30f, 0.42f);
     public static readonly Color LaserColor     = new Color(1f, 0.36f, 0.78f);
+    public static readonly Color TimeColor      = new Color(0.66f, 0.52f, 1f);
+    public static readonly Color MeteorColor    = new Color(1f, 0.42f, 0.12f);
 
     /// <summary>正对玩家扩散的冲击环（复用闪电系统的锯齿电环，改色）。</summary>
     public static void ShockRing(Vector3 center, float radius, Color color, float width = 0.10f,
@@ -100,5 +102,26 @@ public static class CombatFX
     {
         CombatFXDriver.I.SpawnBeam(from, to, color, width, life);
         Sparks(to, color, 5, 3.2f, 0.055f, 0.30f);
+    }
+
+    /// <summary>天火陨石：从 target 正上方 height 处落下的橙红火球（带拖尾光球），
+    /// fallTime 秒后到达地面——落点爆炸由调用方在同一时刻触发。</summary>
+    public static void MeteorFall(Vector3 target, float height, float fallTime)
+    {
+        var drv = CombatFXDriver.I;
+        float speed = height / Mathf.Max(0.05f, fallTime);
+        Vector3 start = target + Vector3.up * height;
+        Color hot = new Color(1f, 0.86f, 0.45f);
+
+        // 主火球：略延迟后竖直下落；寿命比下落时间稍长，落地瞬间仍保持明亮，随后被落点爆炸接替
+        drv.SpawnPuff(start, Vector3.down * speed, hot, MeteorColor, 0.48f, 0.32f,
+                      fallTime + 0.14f, 0.02f);
+        // 拖尾：几颗稍早出发的小火球，在下降路线上连成一条光迹
+        for (int i = 0; i < 4; i++)
+        {
+            float d = 0.035f * (i + 1);
+            drv.SpawnPuff(start + Vector3.up * (d * speed), Vector3.down * speed, hot, MeteorColor,
+                          0.26f - i * 0.045f, 0.12f, Mathf.Max(0.08f, fallTime - d + 0.14f), d);
+        }
     }
 }

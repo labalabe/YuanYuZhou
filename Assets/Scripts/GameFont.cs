@@ -10,18 +10,21 @@ using UnityEngine;
 public static class GameFont
 {
     static Font _cjk;
-    static bool _tried;
+    static bool _warned;
 
     public static Font CJK
     {
         get
         {
-            if (!_tried)
+            // 引用失效时重试加载（编辑器里静态缓存在重启 Play 后可能已经失效）
+            if (_cjk == null)
             {
-                _tried = true;
                 _cjk = Resources.Load<Font>("Fonts/SimHei");
-                if (_cjk == null)
+                if (_cjk == null && !_warned)
+                {
+                    _warned = true;
                     Debug.LogWarning("[GameFont] 未找到 Resources/Fonts/SimHei.ttf，中文将无法显示。");
+                }
             }
             return _cjk;
         }

@@ -78,19 +78,28 @@ public class ZombieSpawner : MonoBehaviour
     Vector3 FindSpawnPoint()
     {
         Vector3 origin = Player != null ? Player.position : Vector3.zero;
-        for (int attempt = 0; attempt < 12; attempt++)
+        // 扩大后的森林（±44m）：在 12~20m 外找空地；玩家靠近边界时多试几次
+        for (int attempt = 0; attempt < 16; attempt++)
         {
             float angle = Random.Range(0f, Mathf.PI * 2f);
-            float dist = Random.Range(11f, 17f);
+            float dist = Random.Range(12f, 20f);
             float x = origin.x + Mathf.Cos(angle) * dist;
             float z = origin.z + Mathf.Sin(angle) * dist;
             var p = new Vector3(x, ForestBuilder.TerrainHeight(x, z), z);
-            if (Mathf.Abs(p.x) > ForestBuilder.HalfSize - 2f ||
-                Mathf.Abs(p.z) > ForestBuilder.HalfSize - 2f) continue;
+            if (Mathf.Abs(p.x) > ForestBuilder.MoveLimit ||
+                Mathf.Abs(p.z) > ForestBuilder.MoveLimit) continue;
             if (!ForestBuilder.IsBlocked(p)) return p;
         }
-        float fx = origin.x + 12f, fz = origin.z + 12f;
-        return new Vector3(fx, ForestBuilder.TerrainHeight(fx, fz), fz);
+        // 兜底：往场地中心方向偏移，避免掉出边界或刷在玩家脸上
+        float sx = origin.x + 12f, sz = origin.z + 12f;
+        if (Mathf.Abs(sx) > ForestBuilder.MoveLimit || Mathf.Abs(sz) > ForestBuilder.MoveLimit)
+        {
+            sx = origin.x - 12f;
+            sz = origin.z - 12f;
+        }
+        sx = Mathf.Clamp(sx, -ForestBuilder.MoveLimit, ForestBuilder.MoveLimit);
+        sz = Mathf.Clamp(sz, -ForestBuilder.MoveLimit, ForestBuilder.MoveLimit);
+        return new Vector3(sx, ForestBuilder.TerrainHeight(sx, sz), sz);
     }
 
     public void NotifyKilled()
@@ -120,6 +129,22 @@ public class ZombieSpawner : MonoBehaviour
             if (hitList.Count >= maxTargets) break;
         }
         return hitList;
+    }
+
+    /// <summary>返回 center 周围 radius 内最多 maxTargets 只存活僵尸（只查询、不造成伤害；时缓/冰封等技能用）。</summary>
+    public List<Zombie> ZombiesInRange(Vector3 center, float radius, int maxTargets)
+    {
+        var list = new List<Zombie>(Mathf.Max(1, maxTargets));
+        float r2 = radius * radius;
+        for (int i = 0; i < _pool.Count; i++)
+        {
+            var z = _pool[i];
+            if (z == null || z.IsDead || !z.gameObject.activeSelf) continue;
+            if ((z.transform.position - center).sqrMagnitude > r2) continue;
+            list.Add(z);
+            if (list.Count >= maxTargets) break;
+        }
+        return list;
     }
 
     public bool WaveFinished()

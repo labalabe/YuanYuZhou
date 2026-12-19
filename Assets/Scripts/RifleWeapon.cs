@@ -90,6 +90,11 @@ public class RifleWeapon : MonoBehaviour
     readonly List<RaycastHit> _railBuf = new List<RaycastHit>(16);
     readonly HashSet<Zombie> _railSet = new HashSet<Zombie>();
     readonly HashSet<Zombie> _blastSeen = new HashSet<Zombie>();
+    readonly HashSet<Zombie> _ricochetSeen = new HashSet<Zombie>();
+    static readonly Color RicochetColor = new Color(1f, 0.82f, 0.35f);
+
+    TextMesh _ammoText;       // 枪身旁的剩余弹药数字
+    string _ammoShown;
 
     /// <summary>射击起点：枪口（模型没建好时退回相机/手）。</summary>
     Vector3 MuzzleOrigin
@@ -215,6 +220,49 @@ public class RifleWeapon : MonoBehaviour
         _reloadT = -1f;
     }
 
+    /// <summary>枪身旁的剩余弹药数字：VR 里平举或低头看枪就能看见（HUD 不再重复显示弹药）。</summary>
+    void BuildAmmoLabel()
+    {
+        if (_rifleRoot == null) return;
+        _ammoShown = null;
+        var go = new GameObject("Ammo Label");
+        go.transform.SetParent(_rifleRoot.transform, false);
+        // 悬浮在手枪左上方；枪管朝 +Z，TextMesh 正面朝 -Z，正好面向持枪的玩家
+        go.transform.localPosition = new Vector3(-0.078f, 0.115f, 0.11f);
+        go.transform.localRotation = Quaternion.identity;
+        var tm = go.AddComponent<TextMesh>();
+        GameFont.Apply(tm);
+        tm.fontSize = 64;
+        tm.characterSize = 0.0056f;
+        tm.anchor = TextAnchor.LowerCenter;
+        tm.alignment = TextAlignment.Center;
+        tm.color = new Color(1f, 0.95f, 0.82f);
+        _ammoText = tm;
+        RefreshAmmoText();
+    }
+
+    void RefreshAmmoText()
+    {
+        if (_ammoText == null) return;
+        string s = _reloading ? "换弹中" : (_ammo + "/" + magazineSize);
+        if (s == _ammoShown) return;
+        _ammoShown = s;
+        _ammoText.text = s;
+        if (_reloading) _ammoText.color = new Color(1f, 0.72f, 0.35f);
+        else if (_ammo <= 0) _ammoText.color = new Color(1f, 0.35f, 0.30f);
+        else if (_ammo <= Mathf.Max(1, magazineSize / 4)) _ammoText.color = new Color(1f, 0.78f, 0.38f);
+        else _ammoText.color = new Color(1f, 0.95f, 0.82f);
+    }
+
+    /// <summary>拾荒者词条：击杀概率补弹药。</summary>
+    public void RefillAmmo(int count)
+    {
+        if (count <= 0) return;
+        _ammo = Mathf.Min(magazineSize, _ammo + count);
+        _ammoShown = null;
+        RefreshAmmoText();
+    }
+
     /// <summary>词条变化后刷新弹匣容量与换弹速度。扩容时直接补满。</summary>
     public void ApplyPerks()
     {
@@ -235,6 +283,7 @@ public class RifleWeapon : MonoBehaviour
         _rifleBasePos = _rifleRoot.transform.localPosition;
         _rifleBaseRot = _rifleRoot.transform.localRotation;
         _magazine = null;
+        BuildAmmoLabel();
 
         // 等离子炮用的是设定稿做的面片，直接替代整套程序化几何
         if (Perks.IsPlasma)
@@ -776,6 +825,8 @@ public class RifleWeapon : MonoBehaviour
         UpdateGunAnim(Time.deltaTime);
         // 等离子炮待机放电：枪口持续噼啪冒小电弧
         UpdatePlasmaIdle(Time.deltaTime);
+        // 枪身旁的剩余弹药数字
+        RefreshAmmoText();
 
         var right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
         if (!right.isValid)
@@ -945,7 +996,7 @@ public class RifleWeapon : MonoBehaviour
         if (zombie != null && !zombie.IsDead)
         {
             bool head = zombie.IsHeadshot(hit.collider);
-            float dmg = head ? damage * headshotMultiplier : damage;
+            float dmg = head ? damage * headshotMultiplier * Perks.HeadshotMul : damage;
             dmg *= Perks.BulletDamageMul;
             dmg *= Perks.BerserkMul();       // 狂怒：血越少伤害越高
             dmg *= Perks.GunEvoDamageMul;    // 进化：过载 / 等离子
@@ -953,6 +1004,10 @@ public class RifleWeapon : MonoBehaviour
             if (crit) dmg *= 2f;
 
             zombie.TakeDamage(dmg, head, hit.point);
+
+            // 弹跳弹：命中后向附近僵尸弹跳（金色电弧）
+            if (Perks.HasRicochet)
+                RicochetFrom(zombie, hit.point, dmg);
 
             // 冰霜弹：命中减速（冰蓝环 + 冰屑）
             if (Perks.Has(PerkId.FrostShot))
@@ -1003,6 +1058,45 @@ public class RifleWeapon : MonoBehaviour
         GameSfx.PlayExplosion();
     }
 
+    /// <summary>弹跳弹：从命中点向附近未被打过的僵尸逐跳弹射，金色电弧 + 伤害逐跳衰减。</summary>
+    void RicochetFrom(Zombie first, Vector3 hitPoint, float baseDmg)
+    {
+        _ricochetSeen.Clear();
+        _ricochetSeen.Add(first);
+        Vector3 from = hitPoint;
+        float dmg = baseDmg * Perks.RicochetFrac;
+        int hops = Perks.RicochetHops;
+        for (int hop = 0; hop < hops; hop++)
+        {
+            Zombie next = NearestZombie(from, Perks.RicochetRange, _ricochetSeen);
+            if (next == null) break;
+            _ricochetSeen.Add(next);
+            Vector3 to = next.ChestWorld;
+            LightningFX.Arc(from, to, RicochetColor, 0.06f, 0.16f, 0f, hop * 0.04f);
+            CombatFX.Sparks(to, RicochetColor, 4, 2.6f, 0.05f, 0.26f);
+            next.TakeDamage(dmg, false, to);
+            from = to;
+            dmg *= 0.8f;
+        }
+        if (_ricochetSeen.Count > 1) GameSfx.PlayLightning(true);
+    }
+
+    /// <summary>找 from 周围 range 内最近的活僵尸（排除 used 集合）。</summary>
+    static Zombie NearestZombie(Vector3 from, float range, HashSet<Zombie> used)
+    {
+        Zombie best = null;
+        float bestD = range * range;
+        var list = Zombie.Active;
+        for (int i = 0; i < list.Count; i++)
+        {
+            var z = list[i];
+            if (z == null || z.IsDead || !z.isActiveAndEnabled || used.Contains(z)) continue;
+            float d = (z.transform.position - from).sqrMagnitude;
+            if (d < bestD) { bestD = d; best = z; }
+        }
+        return best;
+    }
+
     /// <summary>
     /// 湮灭射线（史诗进化）：一道贯穿直线路径上所有僵尸的激光束，
     /// 每只僵尸只结算一次伤害，遇到地形/树石等场景碰撞体则停在那里。
@@ -1037,7 +1131,7 @@ public class RifleWeapon : MonoBehaviour
             if (!_railSet.Add(zombie)) continue;  // 同一只僵尸的头/身碰撞体只算一次
 
             bool head = zombie.IsHeadshot(hit.collider);
-            float dmg = head ? damage * headshotMultiplier : damage;
+            float dmg = head ? damage * headshotMultiplier * Perks.HeadshotMul : damage;
             dmg *= Perks.BulletDamageMul;
             dmg *= Perks.BerserkMul();
             dmg *= Perks.GunEvoDamageMul;

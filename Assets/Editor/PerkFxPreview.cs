@@ -108,6 +108,31 @@ public static class PerkFxPreview
             Advance(0.045f);
             Snap(idx++);
 
+            // 7) 弹跳弹：金色电弧在僵尸之间弹跳，t=0.06
+            ClearFx();
+            Color gold = new Color(1f, 0.82f, 0.35f);
+            LightningFX.Arc(chests[0], chests[3], gold, 0.06f, 0.20f, 0f, 0f);
+            LightningFX.Arc(chests[3], chests[2], gold, 0.05f, 0.20f, 0f, 0.04f);
+            CombatFX.Sparks(chests[3], gold, 4, 2.6f, 0.05f, 0.26f);
+            CombatFX.Sparks(chests[2], gold, 4, 2.6f, 0.05f, 0.26f);
+            Advance(0.06f);
+            Snap(idx++);
+
+            // 8) 时缓力场：紫色双层冲击环，t=0.12
+            ClearFx();
+            Vector3 tfCenter = new Vector3(0.25f, 1.0f, 0.6f);
+            CombatFX.ShockRing(tfCenter, 3.2f, CombatFX.TimeColor, 0.12f, 0.42f);
+            CombatFX.ShockRing(tfCenter, 2.1f, Color.Lerp(CombatFX.TimeColor, Color.white, 0.4f), 0.07f, 0.30f, 0.06f);
+            Advance(0.12f);
+            Snap(idx++);
+
+            // 9) 天火陨石：橙红火球拖着光迹从天而降（即将命中目标僵尸）
+            ClearFx();
+            Vector3 metTarget = chests[1];
+            CombatFX.MeteorFall(metTarget, 6.5f, 0.45f);
+            Advance(0.42f);
+            Snap(idx++);
+
             Debug.Log("[PerkFxPreview] rendered " + idx + " frames");
         }
         finally

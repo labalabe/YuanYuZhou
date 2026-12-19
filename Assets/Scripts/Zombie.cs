@@ -581,8 +581,8 @@ public class Zombie : MonoBehaviour
         if (_knockVel.sqrMagnitude > 0.0001f)
         {
             Vector3 kp = transform.position + _knockVel * Time.deltaTime;
-            kp.x = Mathf.Clamp(kp.x, -ForestBuilder.HalfSize + 1f, ForestBuilder.HalfSize - 1f);
-            kp.z = Mathf.Clamp(kp.z, -ForestBuilder.HalfSize + 1f, ForestBuilder.HalfSize - 1f);
+            kp.x = Mathf.Clamp(kp.x, -ForestBuilder.MoveLimit, ForestBuilder.MoveLimit);
+            kp.z = Mathf.Clamp(kp.z, -ForestBuilder.MoveLimit, ForestBuilder.MoveLimit);
             kp.y = ForestBuilder.TerrainHeight(kp.x, kp.z);
             transform.position = kp;
             _knockVel = Vector3.Lerp(_knockVel, Vector3.zero, 1f - Mathf.Exp(-6f * Time.deltaTime));
@@ -616,6 +616,8 @@ public class Zombie : MonoBehaviour
             {
                 actualSpeed = _speed * slowMul;
                 var p = transform.position + moveDir * (actualSpeed * Time.deltaTime);
+                p.x = Mathf.Clamp(p.x, -ForestBuilder.MoveLimit, ForestBuilder.MoveLimit);
+                p.z = Mathf.Clamp(p.z, -ForestBuilder.MoveLimit, ForestBuilder.MoveLimit);
                 p.y = ForestBuilder.TerrainHeight(p.x, p.z);
                 transform.position = p;
                 transform.rotation = Quaternion.Slerp(transform.rotation,
@@ -755,13 +757,17 @@ public class Zombie : MonoBehaviour
         return hitCollider == _headCol;
     }
 
-    /// <summary>冰霜弹：减速（duration 秒内移动速度乘 mul），重复命中刷新时间取更强减速。</summary>
-    public void ApplySlow(float mul, float duration)
+    /// <summary>当前血量比例（0..1），处决等词条判断用。</summary>
+    public float HealthFrac { get { return _maxHealth > 0f ? Mathf.Clamp01(_health / _maxHealth) : 0f; } }
+
+    /// <summary>冰霜弹：减速（duration 秒内移动速度乘 mul），重复命中刷新时间取更强减速。
+    /// fx=false 时不喷冰环（范围减速技能由调用方统一播特效）。</summary>
+    public void ApplySlow(float mul, float duration, bool fx = true)
     {
         if (IsDead) return;
         _slowMul = _slowTimer > 0f ? Mathf.Min(_slowMul, mul) : mul;
         _slowTimer = Mathf.Max(_slowTimer, duration);
-        CombatFX.FrostBurst(ChestWorld, 0.9f);
+        if (fx) CombatFX.FrostBurst(ChestWorld, 0.9f);
     }
 
     /// <summary>烈焰附魔：点燃，持续灼烧（dps × duration），重复命中刷新时间取更高 dps。</summary>

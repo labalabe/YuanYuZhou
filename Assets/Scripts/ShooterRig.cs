@@ -187,10 +187,15 @@ public class ShooterRig : MonoBehaviour
 #endif
 
         // Keep the rig on the rolling terrain instead of walking through hills.
+        // 扩大后的地形里把玩家限制在边界内 2m：不会走出地面网格/植被范围。
         var p = transform.position;
-        float ground = ForestBuilder.TerrainHeight(p.x, p.z);
-        if (Mathf.Abs(p.y - ground) > 0.001f)
+        float cx = Mathf.Clamp(p.x, -ForestBuilder.MoveLimit, ForestBuilder.MoveLimit);
+        float cz = Mathf.Clamp(p.z, -ForestBuilder.MoveLimit, ForestBuilder.MoveLimit);
+        float ground = ForestBuilder.TerrainHeight(cx, cz);
+        if (Mathf.Abs(p.x - cx) > 0.0005f || Mathf.Abs(p.z - cz) > 0.0005f || Mathf.Abs(p.y - ground) > 0.001f)
         {
+            p.x = cx;
+            p.z = cz;
             p.y = ground;
             transform.position = p;
         }

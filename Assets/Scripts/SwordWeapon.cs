@@ -299,6 +299,9 @@ public class SwordWeapon : MonoBehaviour
                       * Perks.BerserkMul() * evoMul;
             bool crit = Random.value < Perks.CritChance;
             if (crit) dmg *= 2f;
+            // 处决：残血（<50%）僵尸受到更高刀伤
+            if (Perks.Has(PerkId.Executioner) && zombie.HealthFrac < 0.5f)
+                dmg *= Perks.ExecuteMul;
             zombie.TakeDamage(dmg, false, point);
             // 烈焰附魔：命中点燃，持续灼烧
             if (Perks.FlameDps > 0f)

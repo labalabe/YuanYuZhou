@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.XR;
@@ -73,6 +74,15 @@ public class ZombieGameManager : MonoBehaviour
     bool _chaining;      // 连锁放电执行中，用来挡住递归
     bool _bursting;      // 尸爆术执行中，用来挡住递归
     float _shockTimer;   // 震荡波计时（拿到卡时先立即触发一次）
+    float _timeFieldTimer;   // 时缓力场计时
+    float _meteorTimer;      // 天火陨石计时
+    float _novaCd;           // 冰霜新星触发冷却
+    BackpackUI _backpack;
+
+    public int HealthCap { get { return Mathf.CeilToInt(baseMaxHealth + Perks.BonusMaxHealth); } }
+    public RifleWeapon Gun { get { return _rifle; } }
+    public bool HasGun { get { return _hasGun; } }
+    public bool HasSword { get { return _hasSword; } }
     // 线上结算（BackendClient 异步回调后追加到结算横幅）
     bool _settleVictory;
     bool _remoteReceived;
@@ -121,6 +131,12 @@ public class ZombieGameManager : MonoBehaviour
         _choiceUI.LeftHand = _rig.LeftController;
         _choiceUI.RightHand = _rig.RightController;
         _choiceUI.OnOptionPicked = OnChoicePicked;
+
+        // 营地清完一波后出现在左侧的背包面板（查看当前数值与已有词条）
+        _backpack = gameObject.AddComponent<BackpackUI>();
+        _backpack.Head = _rig.Camera.transform;
+        _backpack.Game = this;
+        _backpack.Hide();
 
         BuildHud();
         BackendClient.OnRunResult += OnRemoteResult;
@@ -182,6 +198,9 @@ public class ZombieGameManager : MonoBehaviour
         _chaining = false;
         _bursting = false;
         _shockTimer = 0f;
+        _timeFieldTimer = 0f;
+        _meteorTimer = 0f;
+        _novaCd = 0f;
         _maxHealth = baseMaxHealth;
         _health = _maxHealth;
 
@@ -197,6 +216,7 @@ public class ZombieGameManager : MonoBehaviour
     void BeginLoadout()
     {
         _phase = Phase.Loadout;
+        if (_backpack != null) _backpack.Hide();
         _banner.text = "选择开局配置";
         _banner.color = new Color(0.8f, 0.85f, 1f);
 
@@ -309,6 +329,8 @@ public class ZombieGameManager : MonoBehaviour
 
         // 营地第一步：词条三选一（僵尸强化牌改为选完词条后单独第二步）
         ShowPerkChoice();
+        // 清完一波回到营地：左侧展开背包，查看当前数值与词条
+        if (_backpack != null) _backpack.Show();
     }
 
     void ShowPerkChoice()
@@ -387,6 +409,7 @@ public class ZombieGameManager : MonoBehaviour
     void BeginLayer()
     {
         _phase = Phase.Combat;
+        if (_backpack != null) _backpack.Hide();
         var L = Layers[_layer];
         // 僵尸强化牌：数量 / 速度 / 血量在本层生效
         _spawner.StartWave(L.Zombies + ZombieBuffs.CountAdd,
@@ -427,7 +450,31 @@ public class ZombieGameManager : MonoBehaviour
                     FireShockwave();
                 }
             }
+
+            // 时缓力场词条：战斗中定时减速周围僵尸
+            if (_phase == Phase.Combat && Perks.TimeFieldInterval > 0f)
+            {
+                _timeFieldTimer -= Time.deltaTime;
+                if (_timeFieldTimer <= 0f)
+                {
+                    _timeFieldTimer = Perks.TimeFieldInterval;
+                    FireTimeField();
+                }
+            }
+
+            // 天火陨石词条：战斗中定时让火球从天而降轰击随机僵尸
+            if (_phase == Phase.Combat && Perks.MeteorInterval > 0f)
+            {
+                _meteorTimer -= Time.deltaTime;
+                if (_meteorTimer <= 0f)
+                {
+                    if (TryStartMeteor()) _meteorTimer = Perks.MeteorInterval;
+                    else _meteorTimer = 0.5f;   // 场上没有目标，稍后再试
+                }
+            }
         }
+
+        if (_novaCd > 0f) _novaCd -= Time.deltaTime;
 
         UpdateHud();
 
@@ -448,11 +495,10 @@ public class ZombieGameManager : MonoBehaviour
     {
         if (_hud != null)
         {
-            string ammo = !_hasGun || _rifle == null ? "近战"
-                : (_rifle.IsReloading ? "换弹" : _rifle.Ammo + "/" + _rifle.magazineSize);
+            // 弹药数已移到手枪旁的悬浮文字（RifleWeapon.BuildAmmoLabel），HUD 不再重复显示
             _hud.text = "生命 " + Mathf.Max(0, Mathf.CeilToInt(_health)) + "/" + Mathf.CeilToInt(_maxHealth)
                       + "   第 " + Mathf.Min(_layer + 1, Layers.Length) + " 层/" + Layers.Length
-                      + "\n分数 " + _score + "   弹药 " + ammo
+                      + "\n分数 " + _score + "   击杀 " + _kills
                       + "\n词条 " + Perks.TotalOwned + "   " + TimeText()
                       + "\n线上 " + (BackendClient.Online ? BackendClient.Username : "离线");
             // Weak damage cue: HP text fades from a soft red back to white.
@@ -492,6 +538,13 @@ public class ZombieGameManager : MonoBehaviour
         if (attacker != null && !attacker.IsDead && Perks.ThornsDamage > 0)
             attacker.TakeDamage(Perks.ThornsDamage, false, attacker.transform.position);
 
+        // 冰霜新星：被咬时冰封周围僵尸
+        if (Perks.FrostNovaRadius > 0f && _novaCd <= 0f)
+        {
+            _novaCd = Perks.FrostNovaCooldown;
+            FireFrostNova();
+        }
+
         if (_health <= 0f)
         {
             _health = 0f;
@@ -513,6 +566,10 @@ public class ZombieGameManager : MonoBehaviour
         if (Perks.LifestealPerKill > 0)
             _health = Mathf.Min(_health + Perks.LifestealPerKill, _maxHealth);
         if (_spawner != null) _spawner.NotifyKilled();
+
+        // 拾荒者：击杀概率补 1 发弹药
+        if (Perks.ScavengerChance > 0f && _hasGun && _rifle != null && Random.value < Perks.ScavengerChance)
+            _rifle.RefillAmmo(1);
 
         // CHAIN：击杀向周围放电。连锁击杀本身不再触发连锁，
         // 否则一枪可能无限递归清空整层。
@@ -546,6 +603,82 @@ public class ZombieGameManager : MonoBehaviour
             CombatFX.Explosion(zombie.ChestWorld, Perks.CorpseBurstRadius * 0.55f, CombatFX.ExplosionColor);
             GameSfx.PlayExplosion();
         }
+    }
+
+    /// <summary>时缓力场：紫环扩散，范围内僵尸减速 50% 持续 3 秒。</summary>
+    void FireTimeField()
+    {
+        Vector3 center = _rig != null ? _rig.transform.position : transform.position;
+        int slowed = 0;
+        if (_spawner != null)
+        {
+            var zs = _spawner.ZombiesInRange(center, Perks.TimeFieldRadius, 12);
+            for (int i = 0; i < zs.Count; i++)
+            {
+                zs[i].ApplySlow(Perks.TimeFieldSlow, Perks.TimeFieldDuration, false);
+                slowed++;
+            }
+        }
+        Vector3 fxCenter = center + Vector3.up * 0.9f;
+        CombatFX.ShockRing(fxCenter, Perks.TimeFieldRadius, CombatFX.TimeColor, 0.12f, 0.42f);
+        CombatFX.ShockRing(fxCenter, Perks.TimeFieldRadius * 0.66f,
+                           Color.Lerp(CombatFX.TimeColor, Color.white, 0.4f), 0.07f, 0.30f, 0.06f);
+        if (slowed > 0) CombatFX.Sparks(fxCenter, CombatFX.TimeColor, 6, 2.0f, 0.06f, 0.30f);
+        ShooterRig.Pulse(XRNode.LeftHand, 0.35f, 0.10f);
+        GameSfx.PlayShockwave();
+    }
+
+    /// <summary>冰霜新星：被咬时向四周爆开冰环，范围内僵尸减速 60%，冷却 1.5 秒。</summary>
+    void FireFrostNova()
+    {
+        Vector3 center = _rig != null ? _rig.transform.position : transform.position;
+        if (_spawner != null)
+        {
+            var zs = _spawner.ZombiesInRange(center, Perks.FrostNovaRadius, 12);
+            for (int i = 0; i < zs.Count; i++)
+                zs[i].ApplySlow(Perks.FrostNovaSlow, Perks.FrostNovaDuration, false);
+        }
+        Vector3 fxCenter = center + Vector3.up * 0.9f;
+        CombatFX.ShockRing(fxCenter, Perks.FrostNovaRadius, CombatFX.FrostColor, 0.11f, 0.34f);
+        CombatFX.FrostBurst(fxCenter, 1.8f);
+        ShooterRig.Pulse(XRNode.LeftHand, 0.4f, 0.10f);
+        GameSfx.PlayShockwave();
+    }
+
+    /// <summary>天火陨石：从场上随机挑一只 22m 内的僵尸作为落点，开始下落演出。</summary>
+    bool TryStartMeteor()
+    {
+        Vector3 center = _rig != null ? _rig.transform.position : transform.position;
+        var list = Zombie.Active;
+        Zombie target = null;
+        int count = 0;
+        float maxD2 = 22f * 22f;
+        for (int i = 0; i < list.Count; i++)
+        {
+            var z = list[i];
+            if (z == null || z.IsDead || !z.gameObject.activeSelf) continue;
+            if ((z.transform.position - center).sqrMagnitude > maxD2) continue;
+            count++;
+            if (Random.Range(0f, count) < 1f) target = z;   // 蓄水池抽样：均匀随机
+        }
+        if (target == null) return false;
+        StartCoroutine(MeteorRoutine(target.transform.position));
+        return true;
+    }
+
+    IEnumerator MeteorRoutine(Vector3 target)
+    {
+        const float fall = 0.45f;
+        CombatFX.MeteorFall(target, 14f, fall);
+        yield return new WaitForSeconds(fall);
+
+        float radius = Perks.MeteorRadius;
+        if (_spawner != null)
+            _spawner.DamageArea(target, radius, Perks.MeteorDamage, null, 8);
+        CombatFX.Explosion(target + Vector3.up * 0.3f, radius * 0.9f, CombatFX.MeteorColor);
+        CombatFX.ShockRing(target + Vector3.up * 0.08f, radius * 1.3f, CombatFX.ExplosionColor, 0.12f, 0.38f);
+        ShooterRig.Pulse(XRNode.RightHand, 0.4f, 0.12f);
+        GameSfx.PlayExplosion();
     }
 
     /// <summary>震荡波：对周围僵尸造成伤害并向四周震退，金白冲击环 + 双手震动。</summary>
@@ -584,6 +717,7 @@ public class ZombieGameManager : MonoBehaviour
         _runActive = false;
         _phase = Phase.Settle;
         _choiceUI.ClearNow();
+        if (_backpack != null) _backpack.Hide();
 
         _settleVictory = victory;
         _remoteReceived = false;
