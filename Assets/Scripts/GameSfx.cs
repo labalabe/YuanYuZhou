@@ -14,6 +14,7 @@ public static class GameSfx
     static AudioClip[] _zombieHitHeadshot;
     static AudioClip _playerHurt;
     static AudioClip _reloadMagOut, _reloadMagIn, _reloadRack;
+    static AudioClip[] _lightning;
 
     // 同一帧多次触发时按 √次数 衰减音量，避免成群受击叠成一团爆音
     static int _lastPlayFrame = -1;
@@ -24,7 +25,7 @@ public static class GameSfx
         if (_source != null) return;
 
         var go = new GameObject("GameSfx");
-        Object.DontDestroyOnLoad(go);
+        if (Application.isPlaying) Object.DontDestroyOnLoad(go);
         _source = go.AddComponent<AudioSource>();
         _source.playOnAwake = false;
         _source.spatialBlend = 0f;          // 2D
@@ -79,6 +80,70 @@ public static class GameSfx
         Ensure();
         if (_reloadRack == null) _reloadRack = MakeRack();
         Play(_reloadRack, 0.62f);
+    }
+
+    /// <summary>放电电弧：噼啪爆裂 + 高频电流刺感 + 低频嗡鸣。soft 用于连锁 / 命中（更轻）。</summary>
+    public static void PlayLightning(bool soft = false)
+    {
+        Ensure();
+        if (_lightning == null)
+        {
+            _lightning = new AudioClip[2];
+            _lightning[0] = MakeLightning(0);
+            _lightning[1] = MakeLightning(1);
+        }
+        Play(_lightning[soft ? 1 : 0], soft ? 0.5f : 0.62f);
+    }
+
+    /// <summary>
+    /// 程序化电弧声：
+    /// 白噪声差分得到高频"刺啦"→ 随机脉冲包络模拟噼啪断续；
+    /// 叠低频下扫的电流嗡鸣与开头爆裂下扫，形成"放电"而不是普通噪声。
+    /// </summary>
+    static AudioClip MakeLightning(int seed)
+    {
+        bool soft = seed == 1;
+        float dur = soft ? 0.24f : 0.34f;
+        int n = Mathf.CeilToInt(SampleRate * dur);
+        var data = new float[n];
+        var rng = new System.Random(20261219 + seed * 7919);
+
+        float prevNoise = 0f;
+        float crackle = 0f;
+        float crackleDecay = Mathf.Exp(-1f / (SampleRate * (soft ? 0.011f : 0.018f)));
+        float humPhase = 0f, burstPhase = 0f;
+
+        for (int i = 0; i < n; i++)
+        {
+            float k = (float)i / n;
+            float t = (float)i / n;
+
+            float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+            float high = noise - prevNoise * 0.86f;      // 高频分量（去直流、保留刺感）
+            prevNoise = noise;
+
+            // 随机重触发 + 指数衰减的包络：一连串噼啪
+            if (rng.NextDouble() < (soft ? 0.0065 : 0.0105)) crackle = 1f;
+            crackle *= crackleDecay;
+
+            // 低频嗡鸣：电流底座，缓慢下扫
+            float humF = Mathf.Lerp(soft ? 76f : 58f, soft ? 44f : 32f, k);
+            humPhase += 2f * Mathf.PI * humF / SampleRate;
+            float hum = Mathf.Sin(humPhase) * 0.6f + Mathf.Sin(humPhase * 2.31f) * 0.28f;
+
+            // 开头爆裂：快速下扫正弦，短促衰减
+            float burstF = Mathf.Lerp(soft ? 520f : 760f, soft ? 150f : 110f, Mathf.Pow(k, 0.55f));
+            burstPhase += 2f * Mathf.PI * burstF / SampleRate;
+            float burst = Mathf.Sin(burstPhase) * Mathf.Exp(-k * (soft ? 22f : 14f));
+
+            float env = Mathf.Min(1f, k * 70f) * Mathf.Exp(-k * (soft ? 4.2f : 2.3f));
+            float s = high * (0.30f + 0.70f * crackle) * (soft ? 0.62f : 0.9f)
+                    + hum * 0.22f * (1f - k * 0.65f)
+                    + burst * (soft ? 0.38f : 0.55f);
+            data[i] = s * env;
+        }
+        Finish(data, 0.86f);
+        return ToClip("sfx_lightning_" + seed, data);
     }
 
     static AudioClip MakeClick(string name, float dur, float f0, float f1,

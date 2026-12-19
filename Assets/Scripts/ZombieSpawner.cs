@@ -102,9 +102,13 @@ public class ZombieSpawner : MonoBehaviour
     /// 范围伤害（CHAIN 词条用）：对 center 周围 radius 内的存活僵尸造成伤害。
     /// 跳过 exclude（刚死的那只）并限制目标数，避免一次击杀连带清场。
     /// </summary>
-    public int DamageArea(Vector3 center, float radius, float damage, Zombie exclude, int maxTargets)
+    /// <summary>
+    /// 对中心附近最多 maxTargets 只僵尸造成伤害，返回被击中的列表
+    /// （连锁词条拿它来画放电电弧；连锁击杀本身不再触发连锁）。
+    /// </summary>
+    public List<Zombie> DamageArea(Vector3 center, float radius, float damage, Zombie exclude, int maxTargets)
     {
-        int hit = 0;
+        var hitList = new List<Zombie>(Mathf.Max(1, maxTargets));
         float r2 = radius * radius;
         for (int i = 0; i < _pool.Count; i++)
         {
@@ -112,10 +116,10 @@ public class ZombieSpawner : MonoBehaviour
             if (z == null || z == exclude || z.IsDead || !z.gameObject.activeSelf) continue;
             if ((z.transform.position - center).sqrMagnitude > r2) continue;
             z.TakeDamage(damage, false, z.transform.position + Vector3.up * 0.9f);
-            hit++;
-            if (hit >= maxTargets) break;
+            hitList.Add(z);
+            if (hitList.Count >= maxTargets) break;
         }
-        return hit;
+        return hitList;
     }
 
     public bool WaveFinished()

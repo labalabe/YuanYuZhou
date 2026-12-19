@@ -501,9 +501,21 @@ public class ZombieGameManager : MonoBehaviour
         if (!_chaining && zombie != null && Perks.ChainDamage > 0f && _spawner != null)
         {
             _chaining = true;
-            _spawner.DamageArea(zombie.transform.position, Perks.ChainRadius,
-                                Perks.ChainDamage, zombie, 3);
+            var hit = _spawner.DamageArea(zombie.transform.position, Perks.ChainRadius,
+                                          Perks.ChainDamage, zombie, 3);
             _chaining = false;
+
+            // 放电连锁表现：从被击杀僵尸向每个受电目标拉出闪电弧（由近到远逐跳）
+            if (hit != null && hit.Count > 0)
+            {
+                Vector3 from = zombie.ChestWorld;
+                hit.Sort((a, b) =>
+                    (a.ChestWorld - from).sqrMagnitude.CompareTo((b.ChestWorld - from).sqrMagnitude));
+                var chain = new List<Vector3>(hit.Count);
+                for (int i = 0; i < hit.Count; i++) chain.Add(hit[i].ChestWorld);
+                LightningFX.Chain(from, chain, LightningFX.ChainColor);
+                GameSfx.PlayLightning(true);
+            }
         }
     }
 

@@ -66,6 +66,9 @@ public class RifleWeapon : MonoBehaviour
     Quaternion _magHomeRot = Quaternion.identity;
     float _reloadT = -1f;          // 0..1 换弹进度；<0 表示不在换弹
     bool _sfxMagOut, _sfxMagIn, _sfxRack;
+
+    // ---- 等离子炮待机放电 ----
+    float _plasmaZapTimer;
     // 换弹时抬枪内翻的偏移：抬高到视野中下部，保证弹匣滑出/推入全程可见
     static readonly Vector3 ReloadPosePos = new Vector3(-0.060f, 0.270f, -0.040f);
     static readonly Vector3 ReloadPoseEuler = new Vector3(-8f, -20f, -56f);
@@ -722,6 +725,8 @@ public class RifleWeapon : MonoBehaviour
 
         // 枪身姿态（后坐力 + 换弹动作）和弹匣拆装动画：放在设备检测前，无手柄同样能播
         UpdateGunAnim(Time.deltaTime);
+        // 等离子炮待机放电：枪口持续噼啪冒小电弧
+        UpdatePlasmaIdle(Time.deltaTime);
 
         var right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
         if (!right.isValid)
@@ -813,6 +818,7 @@ public class RifleWeapon : MonoBehaviour
 
         // 枪口射线瞄准：从枪口出发，沿枪管指向（带轻微吸附）
         Vector3 origin = MuzzleOrigin;
+        Vector3 muzzlePos = _muzzle != null ? _muzzle.position : origin;
         Vector3 baseDir = AssistedDir(origin, MuzzleDir);
 
         // 弹丸数 = 枪种基础弹丸（霰弹枪 8）+ 双发词条；一次射击只扣 1 发弹药
@@ -826,10 +832,33 @@ public class RifleWeapon : MonoBehaviour
             Vector3 end = FireRay(origin, dir);
             // 霰弹枪 8 条曳光太乱也费，只画主弹丸
             if (s == 0 || pellets <= 3)
-                DrawTracer(_muzzle != null ? _muzzle.position : origin, end);
+            {
+                // 等离子炮：弹道是一道粗锯齿闪电（放电），其余枪种保持直线曳光
+                if (Perks.IsPlasma)
+                    LightningFX.Arc(muzzlePos, end, LightningFX.PlasmaColor, 0.10f, 0.14f, 0f, 0f);
+                else
+                    DrawTracer(muzzlePos, end);
+            }
+        }
+
+        if (Perks.IsPlasma)
+        {
+            // 开火瞬间枪口劈出电火花 + 放电音效
+            LightningFX.MuzzleArc(muzzlePos, MuzzleDir, LightningFX.PlasmaColor, 1.35f);
+            GameSfx.PlayLightning();
         }
 
         if (_ammo % 10 == 0) Debug.Log("[Rifle] fired, ammo=" + _ammo);
+    }
+
+    /// <summary>等离子炮待机放电：只要拿着枪，枪口就隔一小段劈出细碎电弧。</summary>
+    void UpdatePlasmaIdle(float dt)
+    {
+        if (!Perks.IsPlasma || _muzzle == null || _rifleRoot == null || !_rifleRoot.activeInHierarchy) return;
+        _plasmaZapTimer -= dt;
+        if (_plasmaZapTimer > 0f) return;
+        _plasmaZapTimer = Random.Range(0.13f, 0.27f);
+        LightningFX.MuzzleArc(_muzzle.position, _muzzle.forward, LightningFX.PlasmaColor, 0.62f);
     }
 
     /// <summary>单条射线的命中判定与伤害结算，返回终点用于画曳光。</summary>
@@ -891,36 +920,56 @@ public class RifleWeapon : MonoBehaviour
         return end;
     }
 
-    /// <summary>等离子炮的溅射伤害与爆点表现。</summary>
+    /// <summary>等离子炮的溅射伤害与放电连锁表现。</summary>
     void Explode(Vector3 center, float dmg, Zombie primary)
     {
         float r = Perks.PlasmaRadius;
         var cols = Physics.OverlapSphere(center, r, ~0, QueryTriggerInteraction.Ignore);
         var seen = new HashSet<Zombie>();
+        var zapped = new List<Zombie>();
         for (int i = 0; i < cols.Length; i++)
         {
             var z = cols[i].GetComponentInParent<Zombie>();
             if (z == null || z.IsDead || z == primary) continue;
             if (!seen.Add(z)) continue;
-            z.TakeDamage(dmg, false, center);
+            zapped.Add(z);
         }
+
+        // 由近及远排好：闪电连锁按这个顺序一跳一跳传过去
+        zapped.Sort((a, b) =>
+            (a.ChestWorld - center).sqrMagnitude.CompareTo((b.ChestWorld - center).sqrMagnitude));
+
+        var chain = new List<Vector3>(zapped.Count);
+        for (int i = 0; i < zapped.Count; i++)
+        {
+            chain.Add(zapped[i].ChestWorld);
+            zapped[i].TakeDamage(dmg, false, center);
+        }
+
+        // 放电表现：爆点扩张电环 + 放射电花 + 命中点向被波及僵尸的链式电弧
+        Vector3 viewPos = AimCamera != null ? AimCamera.transform.position : center + Vector3.back;
+        LightningFX.PlasmaBlast(center, r, chain, viewPos, LightningFX.PlasmaColor);
+        if (zapped.Count > 0) GameSfx.PlayLightning(true);
+
         StartCoroutine(BlastVisual(center, r));
     }
 
+    /// <summary>爆心亮核：短促缩小消失，不遮挡外层电弧与电环。</summary>
     IEnumerator BlastVisual(Vector3 center, float radius)
     {
         var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        go.name = "Plasma Blast";
+        go.name = "Plasma Core";
         RuntimeUtil.Kill(go.GetComponent<Collider>());
         go.transform.position = center;
-        go.GetComponent<Renderer>().sharedMaterial = Glow(new Color(0.45f, 1f, 0.9f), 3f);
+        go.GetComponent<Renderer>().sharedMaterial = Glow(new Color(0.72f, 1f, 0.98f), 1f);
 
         float t = 0f;
-        while (t < 0.18f)
+        const float dur = 0.11f;
+        while (t < dur)
         {
             t += Time.deltaTime;
-            float k = Mathf.Clamp01(t / 0.18f);
-            go.transform.localScale = Vector3.one * Mathf.Lerp(0.1f, radius * 2f, k);
+            float k = Mathf.Clamp01(t / dur);
+            go.transform.localScale = Vector3.one * Mathf.Lerp(0.34f, 0.05f, k);
             yield return null;
         }
         RuntimeUtil.Kill(go);
