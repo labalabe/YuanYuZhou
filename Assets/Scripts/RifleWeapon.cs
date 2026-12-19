@@ -52,12 +52,33 @@ public class RifleWeapon : MonoBehaviour
     GameObject _rifleRoot;
     Transform _muzzle;
     Vector3 _rifleBasePos;
+    Quaternion _rifleBaseRot = Quaternion.Euler(-5f, 0f, 0f);
     float _recoil;
     GameObject _crosshair;
     GameObject _flash;
     float _flashTimer;
     float _nextFire;
     float _regenAcc;      // AMMO REGEN 计时器
+
+    // ---- 换弹动作 ----
+    GameObject _magazine;
+    Vector3 _magHomePos;
+    Quaternion _magHomeRot = Quaternion.identity;
+    float _reloadT = -1f;          // 0..1 换弹进度；<0 表示不在换弹
+    bool _sfxMagOut, _sfxMagIn, _sfxRack;
+    // 换弹时抬枪内翻的偏移：抬高到视野中下部，保证弹匣滑出/推入全程可见
+    static readonly Vector3 ReloadPosePos = new Vector3(-0.060f, 0.270f, -0.040f);
+    static readonly Vector3 ReloadPoseEuler = new Vector3(-8f, -20f, -56f);
+    const float MagDrop = 0.13f;   // 弹匣滑出 / 推入的距离（米）
+
+    // 换弹时间轴（按进度 0..1，实际时长由 reloadTime 缩放）
+    const float ReloadTiltIn = 0.16f;      // 抬枪内翻
+    const float ReloadTiltOut = 0.84f;     // 回正
+    const float ReloadMagOut0 = 0.20f, ReloadMagOut1 = 0.36f;   // 旧弹匣落出
+    const float ReloadMagIn0 = 0.48f, ReloadMagIn1 = 0.68f;     // 新弹匣推入
+    const float ReloadRack0 = 0.74f, ReloadRack1 = 0.88f;       // 上膛顿挫
+
+    enum ReloadStyle { Pistol, Plasma, Rifle }
 
     static bool _loggedSupport;
     float _noDeviceTime;
@@ -103,10 +124,12 @@ public class RifleWeapon : MonoBehaviour
         kind = k;
         ApplyKindStats();
         _ammo = magazineSize;
+        StopReloadState();
         if (_rifleRoot != null)
         {
             RuntimeUtil.Kill(_rifleRoot);
             _rifleRoot = null;
+            _magazine = null;
             BuildRifle();
         }
     }
@@ -168,12 +191,22 @@ public class RifleWeapon : MonoBehaviour
     /// </summary>
     public void RebuildVisual()
     {
+        StopReloadState();
         if (_rifleRoot != null)
         {
             RuntimeUtil.Kill(_rifleRoot);
             _rifleRoot = null;
+            _magazine = null;
         }
         BuildRifle();
+    }
+
+    /// <summary>中断换弹动画（重建外观 / 切枪时调用，避免协程操作已销毁的弹匣）。</summary>
+    void StopReloadState()
+    {
+        StopAllCoroutines();
+        _reloading = false;
+        _reloadT = -1f;
     }
 
     /// <summary>词条变化后刷新弹匣容量与换弹速度。扩容时直接补满。</summary>
@@ -194,11 +227,14 @@ public class RifleWeapon : MonoBehaviour
         // 枪口瞄准后，这个俯仰角会直接变成弹道下偏，-8° 太明显，收到 -5°
         _rifleRoot.transform.localRotation = Quaternion.Euler(-5f, 0f, 0f);
         _rifleBasePos = _rifleRoot.transform.localPosition;
+        _rifleBaseRot = _rifleRoot.transform.localRotation;
+        _magazine = null;
 
         // 等离子炮用的是设定稿做的面片，直接替代整套程序化几何
         if (Perks.IsPlasma)
         {
             BuildPlasmaShell();
+            BuildReloadParts(ReloadStyle.Plasma);
             return;
         }
 
@@ -206,6 +242,7 @@ public class RifleWeapon : MonoBehaviour
         if (BuildPistol())
         {
             if (Perks.IsOvercharge) BuildPistolEvoKit();
+            BuildReloadParts(ReloadStyle.Pistol);
             return;
         }
 
@@ -265,6 +302,66 @@ public class RifleWeapon : MonoBehaviour
         _flash.SetActive(false);
 
         BuildEvoKit();
+        BuildReloadParts(ReloadStyle.Rifle);
+    }
+
+    /// <summary>
+    /// 换弹用的可动弹匣：挂在枪身下（不同枪型位置/大小不同），
+    /// 换弹时由 UpdateReloadAnim 驱动"落出—推入"。
+    /// </summary>
+    void BuildReloadParts(ReloadStyle style)
+    {
+        if (_rifleRoot == null) return;
+        Vector3 pos, size;
+        Color col;
+        float glow = 0f;
+        Quaternion rot;
+        switch (style)
+        {
+            case ReloadStyle.Plasma:
+                // 等离子炮：发光能量电池
+                pos = new Vector3(0f, -0.052f, 0.15f);
+                size = new Vector3(0.030f, 0.072f, 0.055f);
+                col = new Color(0.35f, 0.95f, 0.85f);
+                glow = 1.6f;
+                rot = Quaternion.Euler(10f, 0f, 0f);
+                break;
+            case ReloadStyle.Pistol:
+                // 手枪模型局部坐标：握把在 z≈0.02~0.11、底在 y≈-0.075
+                pos = new Vector3(0f, -0.048f, 0.066f);
+                size = new Vector3(0.022f, 0.085f, 0.034f);
+                col = new Color(0.10f, 0.11f, 0.13f);
+                rot = Quaternion.Euler(10f, 0f, 0f);
+                break;
+            default:
+                pos = new Vector3(0f, -0.045f, 0.14f);
+                size = new Vector3(0.05f, 0.095f, 0.10f);
+                col = new Color(0.18f, 0.19f, 0.21f);
+                rot = Quaternion.Euler(8f, 0f, 0f);
+                break;
+        }
+        _magHomePos = pos;
+        _magHomeRot = rot;
+
+        _magazine = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        _magazine.name = "Magazine";
+        RuntimeUtil.Kill(_magazine.GetComponent<Collider>());
+        _magazine.transform.SetParent(_rifleRoot.transform, false);
+        _magazine.transform.localPosition = pos;
+        _magazine.transform.localRotation = rot;
+        _magazine.transform.localScale = size;
+        _magazine.GetComponent<Renderer>().sharedMaterial =
+            glow > 0f ? Glow(col, glow) : GunMaterial(col);
+
+        // 底板：稍微外扩一点，换弹时在视野里更醒目
+        var basePlate = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        basePlate.name = "MagBase";
+        RuntimeUtil.Kill(basePlate.GetComponent<Collider>());
+        basePlate.transform.SetParent(_magazine.transform, false);
+        basePlate.transform.localPosition = new Vector3(0f, -0.5f, 0f);
+        basePlate.transform.localScale = new Vector3(1.20f, 0.10f, 1.14f);
+        basePlate.GetComponent<Renderer>().sharedMaterial =
+            glow > 0f ? Glow(col, glow) : GunMaterial(new Color(0.34f, 0.35f, 0.38f));
     }
 
     /// <summary>
@@ -623,6 +720,9 @@ public class RifleWeapon : MonoBehaviour
             if (_flashTimer <= 0f && _flash != null) _flash.SetActive(false);
         }
 
+        // 枪身姿态（后坐力 + 换弹动作）和弹匣拆装动画：放在设备检测前，无手柄同样能播
+        UpdateGunAnim(Time.deltaTime);
+
         var right = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
         if (!right.isValid)
         {
@@ -658,13 +758,6 @@ public class RifleWeapon : MonoBehaviour
         if (!_reloading && _ammo < magazineSize &&
             (Pressed(right, CommonUsages.primaryButton) || Pressed(right, CommonUsages.secondaryButton)))
             StartReload();
-
-        if (_recoil > 0f)
-        {
-            _recoil = Mathf.MoveTowards(_recoil, 0f, Time.deltaTime * 0.5f);
-            if (_rifleRoot != null)
-                _rifleRoot.transform.localPosition = _rifleBasePos + Vector3.back * _recoil;
-        }
     }
 
     static bool Pressed(InputDevice device, InputFeatureUsage<bool> usage)
@@ -929,6 +1022,105 @@ public class RifleWeapon : MonoBehaviour
         }
     }
 
+    static float Ease(float x)
+    {
+        x = Mathf.Clamp01(x);
+        return x * x * (3f - 2f * x);
+    }
+
+    /// <summary>
+    /// 每帧驱动枪身姿态（后坐力 + 换弹内翻回正 + 上膛顿挫）与弹匣落出/推入动画。
+    /// 放在手柄检测前，编辑器 / 无手柄时同样能播放。
+    /// </summary>
+    void UpdateGunAnim(float dt)
+    {
+        if (_recoil > 0f) _recoil = Mathf.MoveTowards(_recoil, 0f, dt * 0.5f);
+
+        float tilt = 0f;
+        float rackKick = 0f;
+        if (_reloading && _reloadT >= 0f)
+        {
+            _reloadT = Mathf.Clamp01(_reloadT + dt / Mathf.Max(0.15f, reloadTime));
+            float t = _reloadT;
+            float tin = Ease(t / ReloadTiltIn);
+            float tout = Ease((t - ReloadTiltOut) / (1f - ReloadTiltOut));
+            tilt = tin * (1f - tout);
+
+            if (_magazine != null)
+            {
+                bool show = true;
+                Vector3 mp = _magHomePos;
+                Quaternion mr = _magHomeRot;
+                if (t >= ReloadMagOut0 && t < ReloadMagOut1)
+                {
+                    // 旧弹匣脱出：沿握把方向向下加速滑出，略微翻转
+                    float p = (t - ReloadMagOut0) / (ReloadMagOut1 - ReloadMagOut0);
+                    float e = p * p;
+                    mp += new Vector3(0f, -MagDrop * e, -0.008f * p);
+                    mr = _magHomeRot * Quaternion.Euler(-14f * p, 0f, 7f * p);
+                }
+                else if (t >= ReloadMagOut1 && t < ReloadMagIn0)
+                {
+                    show = false;
+                }
+                else if (t >= ReloadMagIn0 && t < ReloadMagIn1)
+                {
+                    // 新弹匣从下方推入：减速到位
+                    float p = (t - ReloadMagIn0) / (ReloadMagIn1 - ReloadMagIn0);
+                    float e = 1f - (1f - p) * (1f - p);
+                    mp += new Vector3(0f, -MagDrop * (1f - e), -0.008f * (1f - e));
+                    mr = _magHomeRot * Quaternion.Euler(-14f * (1f - e), 0f, 7f * (1f - e));
+                }
+                else if (t >= ReloadMagIn1 && t < ReloadMagIn1 + 0.10f)
+                {
+                    // 到位后轻轻回弹一下
+                    float k = 1f - (t - ReloadMagIn1) / 0.10f;
+                    mp += new Vector3(0f, -0.007f * Mathf.Sin((t - ReloadMagIn1) * 90f) * k, 0f);
+                }
+                _magazine.SetActive(show);
+                _magazine.transform.localPosition = mp;
+                _magazine.transform.localRotation = mr;
+            }
+
+            // 音效 / 震动手感按进度各触发一次
+            if (!_sfxMagOut && t >= ReloadMagOut0)
+            {
+                _sfxMagOut = true;
+                GameSfx.PlayReloadMagOut();
+                ShooterRig.Pulse(XRNode.RightHand, 0.16f, 0.05f);
+            }
+            if (!_sfxMagIn && t >= ReloadMagIn1)
+            {
+                _sfxMagIn = true;
+                GameSfx.PlayReloadMagIn();
+                ShooterRig.Pulse(XRNode.RightHand, 0.28f, 0.06f);
+            }
+            if (t >= ReloadRack0 && t < ReloadRack1)
+            {
+                if (!_sfxRack)
+                {
+                    _sfxRack = true;
+                    GameSfx.PlayReloadRack();
+                    ShooterRig.Pulse(XRNode.RightHand, 0.38f, 0.08f);
+                }
+                // 上膛时枪身小幅前后顿挫
+                float p = (t - ReloadRack0) / (ReloadRack1 - ReloadRack0);
+                rackKick = Mathf.Sin(p * Mathf.PI) * 0.022f;
+            }
+        }
+
+        if (_rifleRoot != null)
+        {
+            // 基准姿势 + 后坐力 + 换弹时抬枪内翻（把弹匣井转向玩家）+ 上膛顿挫
+            Vector3 pos = _rifleBasePos
+                        + Vector3.back * (_recoil + rackKick)
+                        + ReloadPosePos * tilt;
+            Quaternion rot = _rifleBaseRot * Quaternion.Euler(ReloadPoseEuler * tilt);
+            _rifleRoot.transform.localPosition = pos;
+            _rifleRoot.transform.localRotation = rot;
+        }
+    }
+
     void StartReload()
     {
         if (_reloading) return;
@@ -938,10 +1130,34 @@ public class RifleWeapon : MonoBehaviour
     IEnumerator ReloadRoutine()
     {
         _reloading = true;
-        ShooterRig.Pulse(XRNode.RightHand, 0.25f, 0.1f);
-        yield return new WaitForSeconds(reloadTime);
+        _reloadT = 0f;
+        _sfxMagOut = _sfxMagIn = _sfxRack = false;
+        if (_magazine != null)
+        {
+            _magazine.SetActive(true);
+            _magazine.transform.localPosition = _magHomePos;
+            _magazine.transform.localRotation = _magHomeRot;
+        }
+        ShooterRig.Pulse(XRNode.RightHand, 0.22f, 0.1f);
+
+        // 用帧循环计时，保证计时与 _reloadT 动画进度严格同步
+        float elapsed = 0f;
+        while (elapsed < reloadTime)
+        {
+            elapsed += Time.deltaTime;
+            yield return null;
+        }
+
+        // 收尾：弹匣复位、补满弹药；枪身回正在 UpdateGunAnim 中随 _reloading=false 自动完成
+        if (_magazine != null)
+        {
+            _magazine.SetActive(true);
+            _magazine.transform.localPosition = _magHomePos;
+            _magazine.transform.localRotation = _magHomeRot;
+        }
         _ammo = magazineSize;
         _reloading = false;
+        _reloadT = -1f;
         ShooterRig.Pulse(XRNode.RightHand, 0.4f, 0.1f);
     }
 }

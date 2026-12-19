@@ -13,6 +13,7 @@ public static class GameSfx
     static AudioClip[] _zombieHitNormal;
     static AudioClip[] _zombieHitHeadshot;
     static AudioClip _playerHurt;
+    static AudioClip _reloadMagOut, _reloadMagIn, _reloadRack;
 
     // 同一帧多次触发时按 √次数 衰减音量，避免成群受击叠成一团爆音
     static int _lastPlayFrame = -1;
@@ -54,6 +55,76 @@ public static class GameSfx
     {
         Ensure();
         Play(_playerHurt, 0.9f);
+    }
+
+    /// <summary>换弹：旧弹匣脱出（短促下滑+轻金属响）。</summary>
+    public static void PlayReloadMagOut()
+    {
+        Ensure();
+        if (_reloadMagOut == null) _reloadMagOut = MakeClick("sfx_reload_magout", 0.13f, 520f, 180f, 0.55f, 0.35f, 15f);
+        Play(_reloadMagOut, 0.55f);
+    }
+
+    /// <summary>换弹：新弹匣推到位（更脆的"咔哒"）。</summary>
+    public static void PlayReloadMagIn()
+    {
+        Ensure();
+        if (_reloadMagIn == null) _reloadMagIn = MakeClick("sfx_reload_magin", 0.16f, 760f, 230f, 0.65f, 0.55f, 19f);
+        Play(_reloadMagIn, 0.62f);
+    }
+
+    /// <summary>换弹：拉栓上膛（两段式"咔嚓"）。</summary>
+    public static void PlayReloadRack()
+    {
+        Ensure();
+        if (_reloadRack == null) _reloadRack = MakeRack();
+        Play(_reloadRack, 0.62f);
+    }
+
+    static AudioClip MakeClick(string name, float dur, float f0, float f1,
+                               float noiseGain, float lpCoeff, float decay)
+    {
+        int n = Mathf.CeilToInt(SampleRate * dur);
+        var data = new float[n];
+        var rng = new System.Random(20261219 + name.Length * 131);
+        float phase = 0f, lowNoise = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float k = (float)i / n;
+            float env = Mathf.Exp(-k * decay) * (1f - k);
+            float f = Mathf.Lerp(f0, f1, k * k);
+            phase += 2f * Mathf.PI * f / SampleRate;
+            float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lowNoise += (noise - lowNoise) * lpCoeff;
+            data[i] = (Mathf.Sin(phase) * 0.5f + lowNoise * noiseGain) * env;
+        }
+        Finish(data, 0.85f);
+        return ToClip(name, data);
+    }
+
+    static AudioClip MakeRack()
+    {
+        const float dur = 0.24f;
+        int n = Mathf.CeilToInt(SampleRate * dur);
+        var data = new float[n];
+        var rng = new System.Random(20261219);
+        float phase = 0f, lowNoise = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float t = (float)i / SampleRate;
+            float env1 = Mathf.Exp(-t * 38f);
+            float t2 = Mathf.Max(0f, t - 0.085f);
+            float env2 = t >= 0.085f ? Mathf.Exp(-t2 * 30f) : 0f;
+            float env = env1 * 0.8f + env2;
+            float f = t < 0.085f ? Mathf.Lerp(900f, 420f, t / 0.085f)
+                                 : Mathf.Lerp(1200f, 520f, t2 / 0.12f);
+            phase += 2f * Mathf.PI * f / SampleRate;
+            float noise = (float)(rng.NextDouble() * 2.0 - 1.0);
+            lowNoise += (noise - lowNoise) * 0.6f;
+            data[i] = (Mathf.Sin(phase) * 0.4f + lowNoise * 0.75f) * env;
+        }
+        Finish(data, 0.85f);
+        return ToClip("sfx_reload_rack", data);
     }
 
     static void Play(AudioClip clip, float volume)
