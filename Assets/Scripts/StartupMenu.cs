@@ -28,6 +28,8 @@ public class StartupMenu : MonoBehaviour
         public Color Accent;
         public Vector3 LocalPos;
         public Vector2 Size;
+        public string Glyph;   // 图标类型：solo / coop / back / arrow，空则无图标
+        public bool Back;      // 统一底部返回条样式（左箭头 + 文字）
     }
 
     Page _screen = Page.Mode;
@@ -85,6 +87,7 @@ public class StartupMenu : MonoBehaviour
 
     void BuildPlate()
     {
+        // 主底板：深蓝紫玻璃质感
         _plate = GameObject.CreatePrimitive(PrimitiveType.Cube);
         _plate.name = "Login Plate";
         _plate.transform.SetParent(transform, false);
@@ -97,23 +100,60 @@ public class StartupMenu : MonoBehaviour
         mat.SetColor("_EmissionColor", new Color(0.05f, 0.09f, 0.16f));
         _plate.GetComponent<Renderer>().sharedMaterial = mat;
 
-        // 顶部细光条，给面板一点"登录界面"的科技感
+        // 内层板：略亮，做出边框/层次感（外深内稍亮，四周留深色边）
+        var inner = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        inner.name = "Inner Plate";
+        inner.transform.SetParent(transform, false);
+        inner.transform.localPosition = new Vector3(0f, 0.02f, 0.027f);
+        inner.transform.localScale = new Vector3(0.905f, 0.625f, 0.004f);
+        Kill(inner.GetComponent<Collider>());
+        var im = new Material(Shader.Find("Standard"));
+        im.color = new Color(0.075f, 0.085f, 0.135f);
+        im.EnableKeyword("_EMISSION");
+        im.SetColor("_EmissionColor", new Color(0.035f, 0.055f, 0.10f));
+        inner.GetComponent<Renderer>().sharedMaterial = im;
+
+        // 顶部双色渐变光条：蓝 → 青 → 紫，替代原来单色细线
+        AddBar("Top Bar A", new Vector3(-0.215f, 0.292f, 0.021f), new Vector3(0.43f, 0.007f, 0.004f), Blue);
+        AddBar("Top Bar B", new Vector3(0.215f, 0.292f, 0.021f), new Vector3(0.43f, 0.007f, 0.004f), Purple);
+        // 底部细光条（返回条之下）
+        AddBar("Bottom Bar", new Vector3(0f, -0.295f, 0.021f), new Vector3(0.60f, 0.0025f, 0.003f),
+            new Color(0.35f, 0.55f, 0.85f));
+
+        // 四角装饰角标
+        AddCorner(-0.44f, 0.315f, Blue);
+        AddCorner(0.44f, 0.315f, Purple);
+        AddCorner(-0.44f, -0.295f, Blue);
+        AddCorner(0.44f, -0.295f, Purple);
+
+        _title = MakeText(new Vector3(0f, 0.232f, 0.018f), "尸潮森林",
+            0.0090f, 64, Color.white, FontStyle.Bold);
+        // 副标题放在标题正下方（卡片顶边之上），与底部返回条彻底分离
+        _sub = MakeText(new Vector3(0f, 0.172f, 0.018f), "",
+            0.0048f, 48, new Color(0.72f, 0.78f, 0.90f), FontStyle.Normal);
+    }
+
+    void AddBar(string name, Vector3 pos, Vector3 scale, Color c)
+    {
         var bar = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        bar.name = "Top Bar";
+        bar.name = name;
         bar.transform.SetParent(transform, false);
-        bar.transform.localPosition = new Vector3(0f, 0.292f, 0.022f);
-        bar.transform.localScale = new Vector3(0.86f, 0.006f, 0.004f);
+        bar.transform.localPosition = pos;
+        bar.transform.localScale = scale;
         Kill(bar.GetComponent<Collider>());
         var bm = new Material(Shader.Find("Standard"));
-        bm.color = Blue * 0.8f;
+        bm.color = c * 0.85f;
         bm.EnableKeyword("_EMISSION");
-        bm.SetColor("_EmissionColor", Blue * 1.3f);
+        bm.SetColor("_EmissionColor", c * 1.25f);
         bar.GetComponent<Renderer>().sharedMaterial = bm;
+    }
 
-        _title = MakeText(new Vector3(0f, 0.225f, 0.018f), "尸潮森林",
-            0.0105f, 64, Color.white, FontStyle.Bold);
-        _sub = MakeText(new Vector3(0f, -0.275f, 0.018f), "",
-            0.0062f, 48, new Color(0.72f, 0.78f, 0.90f), FontStyle.Normal);
+    void AddCorner(float x, float y, Color c)
+    {
+        // 一个 L 形角标（两条细条），纯装饰无碰撞
+        AddBar("Corner H", new UnityEngine.Vector3(x, y, 0.021f), new UnityEngine.Vector3(0.05f, 0.004f, 0.003f), c);
+        AddBar("Corner V", new UnityEngine.Vector3(x, y + (y > 0 ? -0.014f : 0.014f), 0.021f),
+            new UnityEngine.Vector3(0.004f, 0.03f, 0.003f), c);
     }
 
     TextMesh MakeText(Vector3 localPos, string text, float charSize, int fontSize,
@@ -153,9 +193,9 @@ public class StartupMenu : MonoBehaviour
                 AddRange(new[]
                 {
                     new Item { Key="solo", Name="单人模式", Desc="独自进入森林\n离线也能玩",
-                        Accent=Green, LocalPos=new Vector3(-0.20f,-0.005f,0f), Size=new Vector2(0.36f,0.40f) },
+                        Accent=Green, LocalPos=new Vector3(-0.20f,-0.03f,0f), Size=new Vector2(0.36f,0.33f), Glyph="solo" },
                     new Item { Key="coop", Name="联机房间", Desc="与队友合作\n最多 4 人同场",
-                        Accent=Purple, LocalPos=new Vector3(0.20f,-0.005f,0f), Size=new Vector2(0.36f,0.40f) },
+                        Accent=Purple, LocalPos=new Vector3(0.20f,-0.03f,0f), Size=new Vector2(0.36f,0.33f), Glyph="coop" },
                 });
                 break;
 
@@ -164,17 +204,17 @@ public class StartupMenu : MonoBehaviour
                 SetSub(BackendClient.Online
                     ? "已登录 " + BackendClient.Username + " · 房主负责战斗结算"
                     : "后端离线，联机可能不可用");
-                float x0 = -0.345f;
+                float x0 = -0.31f;
                 AddRange(new[]
                 {
                     new Item { Key="quick", Name="快速匹配", Desc="自动进入\n人数最少房间",
-                        Accent=Blue, LocalPos=new Vector3(x0,-0.005f,0f), Size=new Vector2(0.215f,0.34f) },
+                        Accent=Blue, LocalPos=new Vector3(x0,-0.015f,0f), Size=new Vector2(0.27f,0.30f), Glyph="coop" },
                     new Item { Key="create", Name="创建房间", Desc="新建房间\n成为房主",
-                        Accent=Green, LocalPos=new Vector3(x0+0.23f,-0.005f,0f), Size=new Vector2(0.215f,0.34f) },
+                        Accent=Green, LocalPos=new Vector3(x0+0.31f,-0.015f,0f), Size=new Vector2(0.27f,0.30f), Glyph="solo" },
                     new Item { Key="code", Name="房间码", Desc="输入 4 位\n数字加入",
-                        Accent=Amber, LocalPos=new Vector3(x0+0.46f,-0.005f,0f), Size=new Vector2(0.215f,0.34f) },
-                    new Item { Key="back", Name="返回", Desc="回到\n模式选择",
-                        Accent=new Color(0.65f,0.68f,0.76f), LocalPos=new Vector3(x0+0.69f,-0.005f,0f), Size=new Vector2(0.215f,0.34f) },
+                        Accent=Amber, LocalPos=new Vector3(x0+0.62f,-0.015f,0f), Size=new Vector2(0.27f,0.30f), Glyph="arrow" },
+                    new Item { Key="back", Name="返回模式选择", Desc="",
+                        Accent=new Color(0.62f,0.70f,0.82f), LocalPos=new Vector3(0f,-0.235f,0f), Size=new Vector2(0.30f,0.055f), Back=true, Glyph="arrow" },
                 });
                 break;
 
@@ -187,6 +227,11 @@ public class StartupMenu : MonoBehaviour
             case Page.Waiting:
                 _title.text = "正 在 连 接";
                 SetSub("正在加入联机房间…");
+                AddRange(new[]
+                {
+                    new Item { Key="back", Name="取消并返回", Desc="",
+                        Accent=new Color(0.62f,0.70f,0.82f), LocalPos=new Vector3(0f,-0.225f,0f), Size=new Vector2(0.30f,0.055f), Back=true, Glyph="arrow" },
+                });
                 break;
 
             case Page.Failed:
@@ -195,9 +240,11 @@ public class StartupMenu : MonoBehaviour
                 AddRange(new[]
                 {
                     new Item { Key="retry", Name="重试", Desc="重新连接",
-                        Accent=Amber, LocalPos=new Vector3(-0.155f,-0.03f,0f), Size=new Vector2(0.28f,0.30f) },
+                        Accent=Amber, LocalPos=new Vector3(-0.155f,-0.005f,0f), Size=new Vector2(0.28f,0.28f) },
                     new Item { Key="solo", Name="单人开始", Desc="离线直接开局",
-                        Accent=Green, LocalPos=new Vector3(0.155f,-0.03f,0f), Size=new Vector2(0.28f,0.30f) },
+                        Accent=Green, LocalPos=new Vector3(0.155f,-0.005f,0f), Size=new Vector2(0.28f,0.28f), Glyph="solo" },
+                    new Item { Key="back", Name="返回模式选择", Desc="",
+                        Accent=new Color(0.62f,0.70f,0.82f), LocalPos=new Vector3(0f,-0.225f,0f), Size=new Vector2(0.30f,0.055f), Back=true, Glyph="arrow" },
                 });
                 break;
         }
@@ -218,14 +265,14 @@ public class StartupMenu : MonoBehaviour
             items.Add(new Item
             {
                 Key = keys[i], Name = labels[i], Desc = "", Accent = a,
-                LocalPos = new Vector3((c - 1.5f) * 0.155f, 0.13f - r * 0.105f, 0f),
+                LocalPos = new Vector3((c - 1.5f) * 0.155f, 0.075f - r * 0.095f, 0f),
                 Size = new Vector2(0.135f, 0.088f),
             });
         }
         items.Add(new Item
         {
-            Key = "back", Name = "返回", Desc = "", Accent = new Color(0.65f, 0.68f, 0.76f),
-            LocalPos = new Vector3(0f, -0.175f, 0f), Size = new Vector2(0.30f, 0.07f),
+            Key = "back", Name = "返回联机菜单", Desc = "", Accent = new Color(0.62f, 0.70f, 0.82f),
+            LocalPos = new Vector3(0f, -0.215f, 0f), Size = new Vector2(0.32f, 0.055f), Back = true, Glyph = "arrow",
         });
         AddRange(items.ToArray());
     }
@@ -242,6 +289,7 @@ public class StartupMenu : MonoBehaviour
         root.transform.localPosition = it.LocalPos;
         root.transform.localRotation = Quaternion.identity;
 
+        // 发光外框（hover 时 SetHover 会加亮）
         var frame = GameObject.CreatePrimitive(PrimitiveType.Cube);
         frame.name = "Frame";
         frame.transform.SetParent(root.transform, false);
@@ -255,25 +303,57 @@ public class StartupMenu : MonoBehaviour
         frame.GetComponent<Renderer>().sharedMaterial = fm;
         _frameMats.Add(fm);
 
+        // 卡片面：深色磨砂
         var face = GameObject.CreatePrimitive(PrimitiveType.Cube);
         face.name = "Face";
         face.transform.SetParent(root.transform, false);
         face.transform.localScale = new Vector3(it.Size.x, it.Size.y, 0.004f);
         Kill(face.GetComponent<Collider>());
         var cm = new Material(Shader.Find("Standard"));
-        cm.color = new Color(0.065f, 0.07f, 0.11f);
+        cm.color = new Color(0.085f, 0.095f, 0.15f);
+        cm.EnableKeyword("_EMISSION");
+        cm.SetColor("_EmissionColor", new Color(0.025f, 0.035f, 0.065f));
         face.GetComponent<Renderer>().sharedMaterial = cm;
 
-        // 矮卡（数字键 / 返回）名称居中；高卡名称靠上、下方留描述。
-        // 窄卡（房间码页等）用略小的字号，避免四字标题顶出边框。
         bool small = it.Size.y < 0.12f;
         bool narrow = it.Size.x < 0.30f;
-        MakeCardText(root.transform, new Vector3(0f, small ? 0f : 0.045f, -0.004f),
-            it.Name, small ? 0.0050f : narrow ? 0.0052f : 0.0060f, 64, Color.white, FontStyle.Bold);
-        if (!string.IsNullOrEmpty(it.Desc))
-            MakeCardText(root.transform, new Vector3(0f, -0.065f, -0.004f),
-                it.Desc, narrow ? 0.0042f : 0.0043f, 48,
-                new Color(0.74f, 0.78f, 0.86f), FontStyle.Normal);
+
+        if (it.Back)
+        {
+            // 返回条：左箭头 + 居中文字，整体矮条
+            AddGlyph(root.transform, "arrow", new Vector3(-it.Size.x * 0.5f + 0.055f, 0f, -0.004f),
+                it.Accent, 0.026f);
+            MakeCardText(root.transform, new Vector3(0.012f, 0f, -0.004f),
+                it.Name, 0.0052f, 64, Color.white, FontStyle.Bold);
+        }
+        else
+        {
+            // 顶部 accent 色条（渐变亮），给卡片一个"标题栏"
+            var top = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            top.name = "Accent Top";
+            top.transform.SetParent(root.transform, false);
+            top.transform.localScale = new Vector3(it.Size.x - 0.01f, 0.006f, 0.003f);
+            top.transform.localPosition = new Vector3(0f, it.Size.y * 0.5f - 0.012f, -0.002f);
+            Kill(top.GetComponent<Collider>());
+            var tm = new Material(Shader.Find("Standard"));
+            tm.color = it.Accent * 0.9f;
+            tm.EnableKeyword("_EMISSION");
+            tm.SetColor("_EmissionColor", it.Accent * 1.35f);
+            top.GetComponent<Renderer>().sharedMaterial = tm;
+
+            if (!string.IsNullOrEmpty(it.Glyph))
+                AddGlyph(root.transform, it.Glyph, new Vector3(0f, small ? 0f : 0.06f, -0.004f),
+                    it.Accent, small ? 0.020f : 0.038f);
+
+            // 矮卡（数字键）名称居中；高卡名称靠上、下方留描述。
+            float nameY = small ? 0f : (!string.IsNullOrEmpty(it.Glyph) ? -0.005f : 0.035f);
+            MakeCardText(root.transform, new Vector3(0f, nameY, -0.004f),
+                it.Name, small ? 0.0050f : narrow ? 0.0052f : 0.0060f, 64, Color.white, FontStyle.Bold);
+            if (!string.IsNullOrEmpty(it.Desc))
+                MakeCardText(root.transform, new Vector3(0f, -0.062f, -0.004f),
+                    it.Desc, narrow ? 0.0042f : 0.0043f, 48,
+                    new Color(0.74f, 0.78f, 0.86f), FontStyle.Normal);
+        }
 
         var box = root.AddComponent<BoxCollider>();
         box.size = new Vector3(it.Size.x, it.Size.y, 0.03f);
@@ -282,6 +362,53 @@ public class StartupMenu : MonoBehaviour
         _keys.Add(it.Key);
         _baseColors.Add(it.Accent);
         return root;
+    }
+
+    /// <summary>用几块发光几何体拼出简洁图标（单人=人形、联机=网络节点、箭头=返回）。</summary>
+    void AddGlyph(Transform parent, string glyph, Vector3 pos, Color accent, float s)
+    {
+        var holder = new GameObject("Glyph_" + glyph);
+        holder.transform.SetParent(parent, false);
+        holder.transform.localPosition = pos;
+        holder.transform.localRotation = Quaternion.identity;
+        var gm = new Material(Shader.Find("Standard"));
+        gm.color = accent;
+        gm.EnableKeyword("_EMISSION");
+        gm.SetColor("_EmissionColor", accent * 1.5f);
+
+        if (glyph == "solo")
+        {
+            // 头 + 身体：一个小方块头 + 一个竖条身体
+            AddGlyphCube(holder.transform, gm, new Vector3(0f, s * 0.45f, 0f), new Vector3(s * 0.55f, s * 0.55f, s * 0.3f));
+            AddGlyphCube(holder.transform, gm, new Vector3(0f, -s * 0.22f, 0f), new Vector3(s * 0.72f, s * 0.72f, s * 0.3f));
+        }
+        else if (glyph == "coop")
+        {
+            // 三个节点 + 两条连线：中间大、两侧小
+            AddGlyphCube(holder.transform, gm, new Vector3(0f, s * 0.25f, 0f), new Vector3(s * 0.5f, s * 0.5f, s * 0.3f));
+            AddGlyphCube(holder.transform, gm, new Vector3(-s * 0.6f, -s * 0.35f, 0f), new Vector3(s * 0.38f, s * 0.38f, s * 0.3f));
+            AddGlyphCube(holder.transform, gm, new Vector3(s * 0.6f, -s * 0.35f, 0f), new Vector3(s * 0.38f, s * 0.38f, s * 0.3f));
+            AddGlyphCube(holder.transform, gm, new Vector3(-s * 0.3f, 0f, 0f), new Vector3(s * 0.55f, s * 0.09f, s * 0.2f), -38f);
+            AddGlyphCube(holder.transform, gm, new Vector3(s * 0.3f, 0f, 0f), new Vector3(s * 0.55f, s * 0.09f, s * 0.2f), 38f);
+        }
+        else if (glyph == "arrow")
+        {
+            // 左箭头：横杆 + 两条斜边
+            AddGlyphCube(holder.transform, gm, new Vector3(s * 0.15f, 0f, 0f), new Vector3(s * 1.1f, s * 0.18f, s * 0.25f));
+            AddGlyphCube(holder.transform, gm, new Vector3(-s * 0.35f, s * 0.24f, 0f), new Vector3(s * 0.72f, s * 0.18f, s * 0.25f), -45f);
+            AddGlyphCube(holder.transform, gm, new Vector3(-s * 0.35f, -s * 0.24f, 0f), new Vector3(s * 0.72f, s * 0.18f, s * 0.25f), 45f);
+        }
+    }
+
+    void AddGlyphCube(Transform parent, Material mat, Vector3 pos, Vector3 scale, float zRot = 0f)
+    {
+        var c = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        c.transform.SetParent(parent, false);
+        c.transform.localPosition = pos;
+        c.transform.localScale = scale;
+        c.transform.localRotation = Quaternion.Euler(0f, 0f, zRot);
+        Kill(c.GetComponent<Collider>());
+        c.GetComponent<Renderer>().sharedMaterial = mat;
     }
 
     static void MakeCardText(Transform parent, Vector3 localPos, string text,
@@ -313,8 +440,7 @@ public class StartupMenu : MonoBehaviour
         transform.position = Vector3.Lerp(transform.position, _targetPos, 1f - Mathf.Exp(-FollowLerp * Time.deltaTime));
         transform.rotation = Quaternion.Slerp(transform.rotation, _targetRot, 1f - Mathf.Exp(-FollowLerp * Time.deltaTime));
 
-        if (_screen == Page.Waiting) { TickWaiting(); return; }
-
+        // 先推进选择动画（各页面统一，包括 Waiting 页的"取消返回"）
         if (_pickTimer > 0f)
         {
             _pickTimer -= Time.deltaTime;
@@ -326,6 +452,9 @@ public class StartupMenu : MonoBehaviour
             if (_pickTimer <= 0f) FirePicked();
             return;
         }
+
+        // 等待页：每帧检查进房/超时；同时保留下面的卡片交互，让"取消返回"也能点
+        if (_screen == Page.Waiting) TickWaiting();
 
         bool confirmDown = ConfirmDown();
         int rayIndex;
@@ -496,6 +625,9 @@ public class StartupMenu : MonoBehaviour
                 Show(Page.Coop);
                 break;
             case "back":
+                // 从联机子流程返回：断开联机，避免残留连接继续尝试进房；回到对应上一级
+                if (_screen == Page.Waiting || _screen == Page.Failed || _screen == Page.Code)
+                    CoopClient.DisableCoop();
                 Show(_screen == Page.Code ? Page.Coop : Page.Mode);
                 break;
             case "quick":
