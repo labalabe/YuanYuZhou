@@ -13,11 +13,11 @@ public enum ZombieType
 /// Small zombie: walks toward the player with a stepping gait, stops and detours
 /// around obstacles, attacks in melee, takes sword/gun damage.
 ///
-/// 外观用 3D 模型（Resources/Zombie/ 下三套模型 + 共用 zombie_new_albedo 贴图）：
-///   Ranger → zombie_low_new（标准体型）
-///   Lumberjack → zombie_big（高壮体型）
-///   Hiker → zombie_small（瘦小体型）
-/// 模型没有骨骼，走路靠整体上下起伏 + 左右摇摆来表现；旧 OBJ / 程序化分体模型保留为兜底。
+/// 外观用 3D 模型（Resources/Zombie/ 下三套原始高精度模型 + 各自专属贴图，不再减面）：
+///   Ranger → zombie_low_new（标准体型，15万面，警长）
+///   Lumberjack → zombie_big（高壮体型，2万面，背心壮汉）
+///   Hiker → zombie_small（瘦小体型，2万面，夹克瘦子）
+/// 模型没有骨骼，走路靠 ZombieWalk 顶点着色器驱动髋/膝/肩摆动；旧 OBJ / 程序化分体模型保留为兜底。
 /// </summary>
 public class Zombie : MonoBehaviour
 {
@@ -93,6 +93,15 @@ public class Zombie : MonoBehaviour
         "Zombie/zombie_big",
         "Zombie/zombie_small",
     };
+
+    /// <summary>每种僵尸的专属 2048 原始 diffuse 贴图（不再减面，保留脸部细节）。</summary>
+    static readonly string[] TypeTexturePath =
+    {
+        "Zombie/zombie_new_albedo",      // 普通（警长）
+        "Zombie/zombie_big_albedo",      // 大型（背心壮汉）
+        "Zombie/zombie_small_albedo",    // 小型（夹克瘦子）
+    };
+    static Texture2D[] _typeTextures;
     static GameObject[] _typeModelPrefabs;
     static GameObject _oldModelPrefab;
     static Material[] _typeMats;
@@ -226,7 +235,14 @@ public class Zombie : MonoBehaviour
         if (_typeMats == null) _typeMats = new Material[3];
         if (_typeMats[i] != null) return _typeMats[i];
 
-        var tex = Resources.Load<Texture2D>("Zombie/zombie_new_albedo");
+        if (_typeTextures == null) _typeTextures = new Texture2D[3];
+        var tex = _typeTextures[i];
+        if (tex == null)
+        {
+            tex = Resources.Load<Texture2D>(TypeTexturePath[i]);
+            if (tex == null) tex = Resources.Load<Texture2D>("Zombie/zombie_new_albedo");
+            _typeTextures[i] = tex;
+        }
         var walkShader = Shader.Find("ZombieForest/ZombieWalk");
         Material mat;
         if (walkShader != null && _typeRigs != null)
