@@ -22,7 +22,8 @@ public class BackendClient : MonoBehaviour
     //   1) 127.0.0.1：PC 插着 USB 且执行过 `adb reverse tcp:8080 tcp:8080`
     //      （校园网/公共 Wi-Fi 常做客户端隔离，无线直连不通；没设 reverse 时本机拒绝连接会立刻失败）
     //   2) 局域网直连 PC（同一 Wi-Fi 且未开启 AP 隔离时可用）
-    static readonly string[] DefaultCandidates = { "http://127.0.0.1:8080", "http://10.89.177.1:8080" };
+    // 换网络后若局域网 IP 变了，真机无线直连会失败：更新下面这个局域网地址即可（或 PlayerPrefs backend_url 覆盖）。
+    static readonly string[] DefaultCandidates = { "http://127.0.0.1:8080", "http://10.89.193.92:8080", "http://10.89.177.1:8080" };
 #endif
 
     const string PrefToken = "backend_token";
