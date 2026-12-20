@@ -536,13 +536,13 @@ public class RifleWeapon : MonoBehaviour
     }
 
     /// <summary>
-    /// 等离子炮的 3D 模型（Resources/Weapons/plasma_cannon.obj，已从 190 万面减到 8000 面）。
-    /// 模型长度沿 X，旋转 90° 让炮口朝 +Z，再按包围盒对到手上。
-    /// 贴图用了 albedo / normal / emissive / 打包好的 metallic-smoothness。
+    /// 等离子炮的 3D 模型（Resources/Weapons/ion_cannon.obj，高精度 8.6 万面主枪）。
+    /// 从用户给的多部件武器包中分离出主枪，保留完整 PBR 贴图（diffuse/normal/metallic/roughness/emissive）。
+    /// 模型长度沿 X、炮口朝 +X，旋转 -90° 让炮口朝 +Z，再按包围盒对到手上。
     /// </summary>
     bool BuildCannonModel()
     {
-        var prefab = Resources.Load<GameObject>("Weapons/plasma_cannon");
+        var prefab = Resources.Load<GameObject>("Weapons/ion_cannon");
         if (prefab == null) return false;
 
         var model = Instantiate(prefab, _rifleRoot.transform, false);
@@ -597,33 +597,33 @@ public class RifleWeapon : MonoBehaviour
         if (_cannonMatTried) return _cannonMat;
         _cannonMatTried = true;
 
-        var albedo = Resources.Load<Texture2D>("Weapons/cannon_albedo");
+        // 高精度离子炮：官方 PBR 贴图（diffuse/normal/metallic/roughness/emissive），
+        // 都从同一套模型导出、UV 对齐，不再用旧的设定稿面片贴图。
+        var albedo = Resources.Load<Texture2D>("Weapons/ion_texture_diffuse");
+        if (albedo == null) albedo = Resources.Load<Texture2D>("Weapons/cannon_albedo");
         if (albedo == null) return null;
 
         var m = new Material(Shader.Find("Standard"));
         m.mainTexture = albedo;
-        var normal = Resources.Load<Texture2D>("Weapons/cannon_normal");
+        var normal = Resources.Load<Texture2D>("Weapons/ion_texture_normal");
         if (normal != null)
         {
             m.EnableKeyword("_NORMALMAP");
             m.SetTexture("_BumpMap", normal);
             m.SetFloat("_BumpScale", 1f);
         }
-        var emis = Resources.Load<Texture2D>("Weapons/cannon_emissive");
+        var emis = Resources.Load<Texture2D>("Weapons/ion_texture_emissive");
         if (emis != null)
         {
             m.EnableKeyword("_EMISSION");
             m.SetTexture("_EmissionMap", emis);
             m.SetColor("_EmissionColor", new Color(1f, 1f, 1f));
         }
-        var smooth = Resources.Load<Texture2D>("Weapons/cannon_smoothness");
-        if (smooth != null)
-        {
-            m.EnableKeyword("_METALLICGLOSSMAP");
-            m.SetTexture("_MetallicGlossMap", smooth);
-            m.SetFloat("_GlossMapScale", 1f);
-        }
-        m.SetFloat("_Glossiness", 0.85f);
+        // 用固定金属度/光滑度：独立 metallic/roughness 灰度图直接塞进 Standard 的
+        // _MetallicGlossMap 会因通道语义(R=金属/A=光滑)和 sRGB 解码错乱出现花斑，
+        // 实测 diffuse+normal+emissive 已能还原枪体质感，金属/光滑用统一值即可。
+        m.SetFloat("_Metallic", 0.55f);
+        m.SetFloat("_Glossiness", 0.68f);
         _cannonMat = m;
         return m;
     }

@@ -30,6 +30,8 @@ public static class BossGatePreview
         RenderBackpack("backpack_icon.png", false);
         RenderBackpack("backpack_open.png", true);
         RenderCampFire();
+        RenderIonCannon();
+        RenderZombieHighlight();
         Debug.Log("[BossGatePreview] done");
     }
 
@@ -102,6 +104,62 @@ public static class BossGatePreview
         cs.Build();
         // 编辑模式不跑 Update，火光已由 Build 赋初值
         Render(cam, "camp_fire_scene.png");
+    }
+
+    /// <summary>高精度离子炮：套上游戏内同款 PBR 材质，摆成手持视角出图。</summary>
+    static void RenderIonCannon()
+    {
+        var cam = NewCam();
+        cam.fieldOfView = 55f;
+        cam.transform.position = new Vector3(0.55f, 0.35f, -1.15f);
+        cam.transform.LookAt(new Vector3(0f, 0.12f, 0.1f));
+        var sunGo = new GameObject("Sun");
+        var sun = sunGo.AddComponent<Light>();
+        sun.type = LightType.Directional;
+        sun.intensity = 1.6f;
+        sunGo.transform.rotation = Quaternion.Euler(38f, -35f, 0f);
+
+        var prefab = Resources.Load<GameObject>("Weapons/ion_cannon");
+        if (prefab != null)
+        {
+            var model = Object.Instantiate(prefab);
+            model.transform.position = Vector3.zero;
+            model.transform.localRotation = Quaternion.Euler(0f, -90f, 0f); // 炮口 +X → +Z
+            var mat = typeof(RifleWeapon)
+                .GetMethod("CannonMaterial", BindingFlags.NonPublic | BindingFlags.Static)
+                .Invoke(null, null) as Material;
+            if (mat != null)
+                foreach (var r in model.GetComponentsInChildren<Renderer>())
+                    r.sharedMaterial = mat;
+        }
+        Render(cam, "ion_cannon_handheld.png");
+    }
+
+    /// <summary>僵尸命中轮廓高亮：同一只僵尸出「常态」和「高亮」两张对比图。</summary>
+    static void RenderZombieHighlight()
+    {
+        foreach (var pair in new[] {
+            new[]{ "zombie_highlight_off.png", "0" },
+            new[]{ "zombie_highlight_on.png", "1" } })
+        {
+            var cam = NewCam();
+            cam.fieldOfView = 42f;
+            cam.transform.position = new Vector3(0f, 1.5f, -3.2f);
+            cam.transform.LookAt(new Vector3(0f, 1.2f, 0f));
+            var sunGo = new GameObject("Sun");
+            var sun = sunGo.AddComponent<Light>();
+            sun.type = LightType.Directional;
+            sun.intensity = 1.5f;
+            sunGo.transform.rotation = Quaternion.Euler(30f, -25f, 0f);
+
+            var zgo = new GameObject("Zombie");
+            var z = zgo.AddComponent<Zombie>();
+            z.Init(null, null, 0.6f, 100f, Vector3.zero, ZombieType.Ranger);
+            float amount = pair[1] == "1" ? 1f : 0f;
+            var ah = typeof(Zombie).GetMethod("ApplyHighlight", BindingFlags.NonPublic | BindingFlags.Instance);
+            if (ah != null) ah.Invoke(z, new object[] { amount });
+            Render(cam, pair[0]);
+        }
     }
 
     static void Render(Camera cam, string file)

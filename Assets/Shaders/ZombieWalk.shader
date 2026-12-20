@@ -19,6 +19,8 @@ Shader "ZombieForest/ZombieWalk"
         _StrideAngle ("Leg Swing Angle (rad)", Range(0,1.2)) = 0.42
         _ArmSwing ("Arm Swing Scale", Range(0,2)) = 0.75
         _KneeBend ("Knee Bend Angle (rad)", Range(0,1.5)) = 0.55
+        _Highlight ("Hit Rim Highlight", Range(0,1)) = 0.0
+        _HighlightColor ("Rim Color", Color) = (1.0, 0.45, 0.25, 1.0)
     }
 
     SubShader
@@ -37,7 +39,10 @@ Shader "ZombieForest/ZombieWalk"
         float _HipY, _KneeY, _HipZ, _LegLen, _ShoulderY, _ShoulderZ;
         float _WalkPhase, _WalkAmt, _StrideAngle, _ArmSwing, _KneeBend;
 
-        struct Input { float2 uv_MainTex; };
+        struct Input { float2 uv_MainTex; float3 viewDir; float3 worldNormal; };
+
+        float _Highlight;
+        fixed4 _HighlightColor;
 
         float3 RotX(float3 p, float a)
         {
@@ -128,6 +133,17 @@ Shader "ZombieForest/ZombieWalk"
             o.Metallic = _Metallic;
             o.Smoothness = _Glossiness;
             o.Alpha = c.a;
+
+            // 命中轮廓高光：Fresnel 边缘随命中强度点亮，用自定义颜色标记受击僵尸。
+            // worldNormal 是表面插值法线，viewDir 指向相机；边缘处法线⊥视线 → 边缘最亮。
+            if (_Highlight > 0.001)
+            {
+                float3 N = normalize(IN.worldNormal);
+                float3 V = normalize(IN.viewDir);
+                float rim = 1.0 - saturate(abs(dot(N, V)));
+                rim = pow(rim, 2.2);
+                o.Emission += _HighlightColor.rgb * rim * _Highlight * 2.4;
+            }
         }
         ENDCG
     }

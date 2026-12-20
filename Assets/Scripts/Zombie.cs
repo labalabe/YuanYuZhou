@@ -578,6 +578,7 @@ public class Zombie : MonoBehaviour
         gameObject.SetActive(true);
         // 出场先摆正到站立 A-pose（步态参数清零，避免复用上一局残留的相位/摆动）
         ApplyWalkPose(_walkPhase, 0f, 0.4f);
+        if (_modelRoot != null) ApplyHighlight(0f);   // 清掉对象池复用残留的轮廓高亮
         if (_bodyCol != null) _bodyCol.enabled = true;
         if (_headCol != null) _headCol.enabled = true;
     }
@@ -682,12 +683,25 @@ public class Zombie : MonoBehaviour
             if (Game != null) Game.DamagePlayer(dmg, this);
         }
 
+        // 命中轮廓高亮衰减：导入模型走 _walkBlock 的 _Highlight，不再替换纯白材质
         if (_flashTimer > 0f)
         {
             _flashTimer -= Time.deltaTime;
-            if (_flashTimer <= 0f && _renderers != null)
+            if (_modelRoot != null)
+                ApplyHighlight(_flashTimer > 0f ? Mathf.Clamp01(_flashTimer / 0.18f) : 0f);
+            else if (_flashTimer <= 0f && _renderers != null)
                 RestoreMaterials();
         }
+    }
+
+    /// <summary>命中轮廓高亮强度（0~1），通过步态 PropertyBlock 传给 ZombieWalk 着色器。</summary>
+    void ApplyHighlight(float amount)
+    {
+        if (_renderers == null || _renderers.Length == 0) return;
+        if (_walkBlock == null) _walkBlock = new MaterialPropertyBlock();
+        _walkBlock.SetFloat("_Highlight", amount);
+        for (int i = 0; i < _renderers.Length; i++)
+            if (_renderers[i] != null) _renderers[i].SetPropertyBlock(_walkBlock);
     }
 
     /// Stop briefly when an obstacle is ahead, then walk around it.
@@ -855,9 +869,10 @@ public class Zombie : MonoBehaviour
         // BOSS 关按实际造成的伤害算积分（溢出部分不计），交给 Manager 统一结算
         float dealt = Mathf.Min(damage, _health);
         _health -= damage;
-        _flashTimer = 0.08f;
+        _flashTimer = 0.18f;   // 轮廓高亮持续更久一点，让标记看得清
         GameSfx.PlayZombieHit(headshot);
-        if (_renderers != null)
+        // 导入模型用 ZombieWalk 的 Fresnel 轮廓高亮（保留贴图）；只有程序化兜底模型才用纯白闪白
+        if (_renderers != null && _modelRoot == null)
         {
             if (_hitFlash == null) _hitFlash = Mat(Color.white);
             foreach (var r in _renderers)
@@ -876,8 +891,9 @@ public class Zombie : MonoBehaviour
         IsDead = true;
         _deadTimer = 1.6f;
         // 致命一击会先把材质换成纯白闪帧；这里立刻还原，尸体保持正常颜色，
-        // 也保证 1.6s 后回收进对象池时不是白模。
+        // 也保证 1.6s 后回收进对象池时不是白模。导入模型还要清掉轮廓高亮。
         _flashTimer = 0f;
+        if (_modelRoot != null) ApplyHighlight(0f);
         RestoreMaterials();
         if (_bodyCol != null) _bodyCol.enabled = false;
         if (_headCol != null) _headCol.enabled = false;
