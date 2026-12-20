@@ -25,9 +25,10 @@ public static class CoopAvatars
     static bool _triedLoad;
     static Material _bodyMat;
 
-    // 模型归一化到 1.75m，头显高度约 1.62m；略微缩小让脚底贴近地面。
-    const float ModelScale = 0.93f;
-    const float ModelHeight = 1.75f * ModelScale;
+    // 原始模型高 1.90054m（保留脸部细节，不减面）；缩放到头显高度 1.63m。
+    const float RawModelHeight = 1.90054f;
+    const float ModelHeight = 1.63f;
+    const float ModelScale = ModelHeight / RawModelHeight;
 
     static readonly Color[] Palette =
     {
@@ -71,7 +72,7 @@ public static class CoopAvatars
         {
             if (_triedLoad) return _modelPrefab;
             _triedLoad = true;
-            _modelPrefab = Resources.Load<GameObject>("Player/player_model");
+            _modelPrefab = Resources.Load<GameObject>("Player/player_model_full");
             return _modelPrefab;
         }
     }
