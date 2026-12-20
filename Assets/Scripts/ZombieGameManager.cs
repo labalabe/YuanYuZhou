@@ -745,14 +745,15 @@ public class ZombieGameManager : MonoBehaviour
                 _bossBar.Set(BossHealthRemaining, BossTotalHealth);
         }
 
-        // 背包图标常驻：选完模式开局后一直显示，只有启动菜单 / 结算隐藏。
-        // 面板是否展开完全由玩家点图标决定，这里只管图标本身的显隐（每帧状态驱动防残留）。
+        // 背包图标只在「选牌阶段」出现：开局配置(Loadout) 与 营地选强化牌/僵尸强化牌(Camp)。
+        // 战斗 / BOSS 战 / 结算 / 启动菜单一律隐藏。面板展开与否由玩家点图标 Toggle 决定（可开可关）。
+        // 每帧状态驱动，避免热重载/引用重建后残留的 SetActive 让图标乱显示。
         if (_backpack != null)
         {
-            bool showIcon = _startupDone && _runActive;
-            if (_backpack.IsVisible != showIcon)
+            bool selecting = _runActive && (_phase == Phase.Loadout || _phase == Phase.Camp);
+            if (_backpack.IsVisible != selecting)
             {
-                if (showIcon) _backpack.Show();
+                if (selecting) _backpack.Show();
                 else _backpack.Hide();
             }
         }
