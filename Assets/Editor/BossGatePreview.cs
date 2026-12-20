@@ -29,6 +29,7 @@ public static class BossGatePreview
         RenderBar("boss_health_bar_low.png", 900f, 7200f);
         RenderBackpack("backpack_icon.png", false);
         RenderBackpack("backpack_open.png", true);
+        RenderCampFire();
         Debug.Log("[BossGatePreview] done");
     }
 
@@ -81,6 +82,31 @@ public static class BossGatePreview
             .Invoke(bp, null);
         if (expanded) bp.Toggle();
         Render(cam, file);
+    }
+
+    static void RenderCampFire()
+    {
+        var cam = NewCam();
+        cam.fieldOfView = 75f;
+        cam.backgroundColor = new Color(0.16f, 0.13f, 0.12f);
+        // 落日方向光（模拟游戏内主光），否则 Standard 材质全黑看不清篝火
+        var sunGo = new GameObject("Sun");
+        var sun = sunGo.AddComponent<Light>();
+        sun.type = LightType.Directional;
+        sun.color = new Color(1f, 0.82f, 0.62f);
+        sun.intensity = 1.4f;
+        sunGo.transform.rotation = UnityEngine.Quaternion.Euler(42f, -28f, 0f);
+        // 玩家 rig 在原点，相机朝 +Z 站在眼高 1.6m
+        var rig = new GameObject("Player");
+        rig.transform.position = Vector3.zero;
+        var go = new GameObject("CampScene");
+        var cs = go.AddComponent<CampScene>();
+        cs.Player = rig.transform;
+        cs.Head = cam.transform;
+        cs.Build();
+        cs.SetActive(true);
+        // 编辑模式不跑 Update，火光已由 Build 赋初值
+        Render(cam, "camp_fire_scene.png");
     }
 
     static void Render(Camera cam, string file)

@@ -78,6 +78,7 @@ public class ZombieGameManager : MonoBehaviour
     float _meteorTimer;      // 天火陨石计时
     float _novaCd;           // 冰霜新星触发冷却
     BackpackUI _backpack;
+    CampScene _campScene;       // 营地篝火场景（选牌阶段显示）
     BossHealthBar _bossBar;     // 隐藏关卡双生 BOSS 剩余血量条（只在 BOSS 战显示）
     StartupMenu _startup;    // 刚进入游戏时的模式选择界面
     bool _startupDone;       // 选完模式才允许开局（也挡住 A 键重开的误触）
@@ -219,6 +220,12 @@ public class ZombieGameManager : MonoBehaviour
         _backpack.LeftHand = _rig.LeftController;
         _backpack.RightHand = _rig.RightController;
         _backpack.Hide();
+
+        // 营地篝火：选牌阶段出现在玩家前方，战斗隐藏
+        _campScene = gameObject.AddComponent<CampScene>();
+        _campScene.Player = _rig.transform;
+        _campScene.Head = _rig.Camera.transform;
+        _campScene.SetActive(false);
 
         BuildHud();
         _bossBar = BossHealthBar.Create(_rig.Camera.transform);
@@ -757,6 +764,10 @@ public class ZombieGameManager : MonoBehaviour
                 else _backpack.Hide();
             }
         }
+
+        // 营地篝火：与背包同步，只在选牌阶段点燃，战斗/结算/菜单熄灭
+        if (_campScene != null)
+            _campScene.SetActive(_runActive && (_phase == Phase.Loadout || _phase == Phase.Camp));
 
         if (_hpAlert > 0f) _hpAlert -= Time.deltaTime;
         if (_startupDone && !_runActive && AnyButtonPressed())
