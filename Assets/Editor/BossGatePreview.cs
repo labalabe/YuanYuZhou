@@ -27,6 +27,8 @@ public static class BossGatePreview
         RenderBar("boss_health_bar_full.png", 7200f, 7200f);
         RenderBar("boss_health_bar_half.png", 3600f, 7200f);
         RenderBar("boss_health_bar_low.png", 900f, 7200f);
+        RenderBackpack("backpack_icon.png", false);
+        RenderBackpack("backpack_open.png", true);
         Debug.Log("[BossGatePreview] done");
     }
 
@@ -63,6 +65,21 @@ public static class BossGatePreview
         var cam = NewCam();
         var bar = BossHealthBar.Create(cam.transform);
         bar.Set(remaining, total);
+        Render(cam, file);
+    }
+
+    static void RenderBackpack(string file, bool expanded)
+    {
+        var cam = NewCam();
+        cam.fieldOfView = 120f;   // 背包偏左，广角才能把图标+展开面板一起拍全
+        var go = new GameObject("Backpack");
+        var bp = go.AddComponent<BackpackUI>();
+        bp.Head = cam.transform;
+        bp.Show();
+        // 编辑模式不跑 Update/Layout，反射摆位；展开时再 Toggle 搭出面板
+        typeof(BackpackUI).GetMethod("Layout", BindingFlags.NonPublic | BindingFlags.Instance)
+            .Invoke(bp, null);
+        if (expanded) bp.Toggle();
         Render(cam, file);
     }
 

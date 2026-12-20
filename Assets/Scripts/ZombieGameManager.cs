@@ -212,10 +212,12 @@ public class ZombieGameManager : MonoBehaviour
         _choiceUI.RightHand = _rig.RightController;
         _choiceUI.OnOptionPicked = OnChoicePicked;
 
-        // 营地清完一波后出现在左侧的背包面板（查看当前数值与已有词条）
+        // 左侧常驻背包小图标：点开才看数值/词条；启动菜单期间先隐藏
         _backpack = gameObject.AddComponent<BackpackUI>();
         _backpack.Head = _rig.Camera.transform;
         _backpack.Game = this;
+        _backpack.LeftHand = _rig.LeftController;
+        _backpack.RightHand = _rig.RightController;
         _backpack.Hide();
 
         BuildHud();
@@ -448,8 +450,7 @@ public class ZombieGameManager : MonoBehaviour
 
         // 营地第一步：词条三选一（僵尸强化牌改为选完词条后单独第二步）
         ShowPerkChoice();
-        // 清完一波回到营地：左侧展开背包，查看当前数值与词条
-        if (_backpack != null) _backpack.Show();
+        // 背包图标常驻左侧，数值由 Update 状态驱动保持可见；玩家点图标自行展开查看
     }
 
     void ShowPerkChoice()
@@ -742,6 +743,18 @@ public class ZombieGameManager : MonoBehaviour
             // 满值 = 两只 BOSS 的总血量（普通基准 ×60 ×2）
             if (showBossBar)
                 _bossBar.Set(BossHealthRemaining, BossTotalHealth);
+        }
+
+        // 背包图标常驻：选完模式开局后一直显示，只有启动菜单 / 结算隐藏。
+        // 面板是否展开完全由玩家点图标决定，这里只管图标本身的显隐（每帧状态驱动防残留）。
+        if (_backpack != null)
+        {
+            bool showIcon = _startupDone && _runActive;
+            if (_backpack.IsVisible != showIcon)
+            {
+                if (showIcon) _backpack.Show();
+                else _backpack.Hide();
+            }
         }
 
         if (_hpAlert > 0f) _hpAlert -= Time.deltaTime;
