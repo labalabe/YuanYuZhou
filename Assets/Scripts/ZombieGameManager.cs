@@ -94,6 +94,11 @@ public class ZombieGameManager : MonoBehaviour
     bool _bossRun;           // 本局是否已进入隐藏关卡（由清场时的队伍平均血量触发）
     string _bossNote;        // 开启隐藏关卡时横幅附带的一行提示
     float _bossDamage;       // 对两只 BOSS 造成的累计伤害（用来算积分）
+    // 隐藏关开场 3 秒倒计时：倒计时期间显示提示文字与大号数字，结束后刷 BOSS 并清掉提示文字。
+    const float BossCountdownSeconds = 3f;
+    bool _bossCountdown;     // 倒计时进行中（期间不刷怪、不判定清场）
+    float _bossCountdownTimer;
+    TextMesh _bossCountdownText;
     public bool IsBossRun { get { return _bossRun; } }
     public float BossDamage { get { return _bossDamage; } }
     /// <summary>两只 BOSS 的总血量，用于 HUD 的伤害进度与血量条满值。</summary>
@@ -268,6 +273,10 @@ public class ZombieGameManager : MonoBehaviour
             Color.white, TextAnchor.UpperLeft);
         _banner = CreateText("Banner", new Vector3(1.20f, -1.02f, 1.6f), 80, 0.019f,
             new Color(1f, 0.85f, 0.3f), TextAnchor.LowerRight);
+        // 隐藏关开场倒计时大号数字：屏幕正中，平时隐藏，倒计时时显示 3/2/1。
+        _bossCountdownText = CreateText("Boss Countdown", new Vector3(0f, 0.05f, 1.6f), 200, 0.06f,
+            new Color(0.55f, 1f, 0.72f), TextAnchor.MiddleCenter);
+        _bossCountdownText.gameObject.SetActive(false);
     }
 
     TextMesh CreateText(string name, Vector3 localPos, int fontSize, float charSize,
@@ -317,6 +326,9 @@ public class ZombieGameManager : MonoBehaviour
         _restNote = null;
         _bossRun = false;      // 重开一局重新按血量门槛判定
         _bossNote = null;
+        _bossCountdown = false;
+        _bossCountdownTimer = 0f;
+        if (_bossCountdownText != null) _bossCountdownText.gameObject.SetActive(false);
         if (_bossBar != null) _bossBar.gameObject.SetActive(false);
         CoopBridge.ResetRun();
         _maxHealth = baseMaxHealth;
@@ -591,28 +603,55 @@ public class ZombieGameManager : MonoBehaviour
         _delay = nextFloorDelay;
     }
 
-    /// <summary>隐藏关卡战斗：左右各一只 BOSS，体力为普通僵尸基准的 60 倍（原 6 倍 ×10），按伤害计分。</summary>
+    /// <summary>
+    /// 隐藏关卡开场：先显示 3 秒倒计时 + 隐藏关卡提示文字，倒计时结束才刷 BOSS 并清掉提示文字。
+    /// 血量严格是普通僵尸基准的 60 倍（僵尸强化牌只换积分倍率，不再加 BOSS 血量）；
+    /// 速度/伤害/攻速仍受僵尸强化牌影响，让「沿用僵尸的强化牌」真正生效。
+    /// 武器与已选卡牌全部沿用开局到第五层的积累，不重新选配置。
+    /// </summary>
     void BeginBossLayer()
     {
-        // 血量严格是普通僵尸基准的 60 倍（僵尸强化牌只换积分倍率，不再加 BOSS 血量）；
-        // 速度/伤害/攻速仍受僵尸强化牌影响，让「沿用僵尸的强化牌」真正生效。
-        // 武器与已选卡牌全部沿用开局到第五层的积累，不重新选配置。
+        _bossCountdown = true;
+        _bossCountdownTimer = BossCountdownSeconds;
+        if (_bossCountdownText != null)
+        {
+            _bossCountdownText.text = BossCountdownSeconds.ToString("0");
+            _bossCountdownText.gameObject.SetActive(true);
+        }
+        string gate = string.IsNullOrEmpty(_bossNote) ? "" : _bossNote + "\n";
+        if (CoopClient.IsClient)
+            _banner.text = gate + "隐藏关卡\n[联机] 等待主机同步…";
+        else
+            _banner.text = gate + "隐藏关卡 · 双生 BOSS\n左右两侧各一只  体力×60 (原×10)\n造成的伤害即积分";
+        _banner.color = new Color(0.55f, 1f, 0.72f);
+        // 倒计时期间不刷怪：血量条也先隐藏，倒计时结束再显示。
+        if (_bossBar != null) _bossBar.gameObject.SetActive(false);
+        _delay = 0f;
+    }
+
+    /// <summary>隐藏关 3 秒倒计时结束：刷 BOSS、显示血量条、清掉屏幕上的隐藏关卡提示文字与倒计时数字。</summary>
+    void FinishBossCountdown()
+    {
+        _bossCountdown = false;
+        if (_bossCountdownText != null)
+        {
+            _bossCountdownText.text = "";
+            _bossCountdownText.gameObject.SetActive(false);
+        }
+        // 隐藏关卡提示文字在倒计时结束后消失
+        if (_banner != null) _banner.text = "";
+
         float hp = Layers[0].Hp * BossHealthMul;
         float speed = 0.85f * ZombieBuffs.SpeedMul;
         if (_bossBar != null) _bossBar.gameObject.SetActive(true);
         // 联机队友不自己刷怪，等主机的 zspawn / zsync
         if (CoopClient.IsClient)
         {
-            _banner.text = "隐藏关卡\n[联机] 等待主机同步…";
-            _banner.color = new Color(1f, 0.85f, 0.3f);
             _delay = nextFloorDelay;
             return;
         }
         _spawner.StartBossWave(speed, hp);
         CoopBridge.ReportLayer(0, 2, speed, hp);
-        string gate = string.IsNullOrEmpty(_bossNote) ? "" : _bossNote + "\n";
-        _banner.text = gate + "隐藏关卡 · 双生 BOSS\n左右两侧各一只  体力×60 (原×10)\n造成的伤害即积分";
-        _banner.color = new Color(0.55f, 1f, 0.72f);
         _delay = nextFloorDelay;
     }
 
@@ -681,8 +720,25 @@ public class ZombieGameManager : MonoBehaviour
         {
             _runTime += Time.deltaTime;
 
+            // 隐藏关开场倒计时：3→2→1，期间不刷怪、不判定清场；结束才刷 BOSS 并清提示文字。
+            if (_bossCountdown)
+            {
+                _bossCountdownTimer -= Time.deltaTime;
+                if (_bossCountdownText != null)
+                {
+                    int n = Mathf.CeilToInt(_bossCountdownTimer);
+                    _bossCountdownText.text = n > 0 ? n.ToString() : "";
+                    // 每跳一秒做一次轻微放大脉动
+                    float pulse = 1f + 0.18f * Mathf.Clamp01(_bossCountdownTimer - Mathf.FloorToInt(_bossCountdownTimer));
+                    _bossCountdownText.transform.localScale = Vector3.one * pulse;
+                }
+                if (_bossCountdownTimer <= 0f)
+                    FinishBossCountdown();
+            }
+
             // 队友的波次由主机推进，本地 spawner 不刷怪，不能自己判定清场
-            if (!CoopClient.IsClient && _phase == Phase.Combat && _spawner != null && _spawner.WaveFinished())
+            // 倒计时期间 spawner 还没刷怪，WaveFinished() 会瞬间为真，必须排除掉避免误判清场。
+            if (!CoopClient.IsClient && !_bossCountdown && _phase == Phase.Combat && _spawner != null && _spawner.WaveFinished())
             {
                 _delay -= Time.deltaTime;
                 if (_delay <= 0f)
@@ -741,12 +797,20 @@ public class ZombieGameManager : MonoBehaviour
         // 用每帧状态驱动，避免热重载/引用重建后残留的 SetActive(true) 让血条乱显示。
         if (_bossBar != null)
         {
-            bool showBossBar = _runActive && _bossRun && _phase == Phase.Combat;
+            bool showBossBar = _runActive && _bossRun && _phase == Phase.Combat && !_bossCountdown;
             if (_bossBar.gameObject.activeSelf != showBossBar)
                 _bossBar.gameObject.SetActive(showBossBar);
             // 满值 = 两只 BOSS 的总血量（普通基准 ×60 ×2）
             if (showBossBar)
                 _bossBar.Set(BossHealthRemaining, BossTotalHealth);
+        }
+
+        // 倒计时数字只在隐藏关倒计时的 3 秒内显示，其它情况一律强制隐藏（防热重载残留）。
+        if (_bossCountdownText != null)
+        {
+            bool showCountdown = _runActive && _bossCountdown;
+            if (_bossCountdownText.gameObject.activeSelf != showCountdown)
+                _bossCountdownText.gameObject.SetActive(showCountdown);
         }
 
         // 背包图标只在「选牌阶段」出现：开局配置(Loadout) 与 营地选强化牌/僵尸强化牌(Camp)。
@@ -1016,6 +1080,8 @@ public class ZombieGameManager : MonoBehaviour
         _runActive = false;
         _phase = Phase.Settle;
         CoopBridge.ReportRunOver(victory);
+        _bossCountdown = false;
+        if (_bossCountdownText != null) _bossCountdownText.gameObject.SetActive(false);
         if (_bossBar != null) _bossBar.gameObject.SetActive(false);
         _choiceUI.ClearNow();
         if (_backpack != null) _backpack.Hide();

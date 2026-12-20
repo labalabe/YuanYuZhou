@@ -16,7 +16,12 @@ public class HitFeedback : MonoBehaviour
     {
         _particleMat = new Material(Shader.Find("Standard"));
         _particleMat.EnableKeyword("_EMISSION");
-        _particleMesh = GameObject.CreatePrimitive(PrimitiveType.Sphere).GetComponent<MeshFilter>().sharedMesh;
+        // 只借球体的网格：创建后必须立刻隐藏并销毁临时对象，
+        // 否则会在复活点 (0,0,0) 留下一个白色默认材质球（Destroy 延迟到帧末，先 SetActive(false) 保险）。
+        var tmp = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        _particleMesh = tmp.GetComponent<MeshFilter>().sharedMesh;
+        tmp.SetActive(false);
+        Destroy(tmp);
     }
 
     public void DamageText(Vector3 position, string text, Color color)
