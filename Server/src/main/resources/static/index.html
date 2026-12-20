@@ -461,12 +461,21 @@
           <ul class="recent-list" id="recentList"></ul>
         </div>
       </section>
+
+      <section class="panel" aria-label="联机房间">
+        <div class="panel-head">
+          <div class="panel-title"><span class="bar"></span>联机房间 <small>实时合作</small></div>
+        </div>
+        <div class="panel-body">
+          <ul class="recent-list" id="roomList"></ul>
+        </div>
+      </section>
     </aside>
   </div>
 
   <footer class="footer">
     尸潮森林 VR · 本地战绩服务 · 每 30 秒自动刷新<br>
-    数据接口：/api/leaderboard · /api/stats/overview
+    数据接口：/api/leaderboard · /api/stats/overview · /api/rooms
   </footer>
 </div>
 
@@ -790,6 +799,25 @@
     }).join('');
   }
 
+  function renderRooms() {
+    var list = state.rooms || [];
+    var box = $('roomList');
+    if (!list.length) {
+      box.innerHTML = '<li class="recent-empty">暂无房间。戴上头显进入游戏会自动创建/加入房间，同房间玩家并肩作战。</li>';
+      return;
+    }
+    box.innerHTML = list.map(function (r) {
+      return '<li class="recent-item">' +
+        '<span class="avatar sm" style="--c:#8dff6a">联</span>' +
+        '<div class="recent-main">' +
+          '<div class="recent-top"><b>房间 ' + esc(String(r.code || '')) + '</b>' +
+            '<span class="recent-time">第 ' + (Number(r.layer) || 0) + ' 层</span></div>' +
+          '<div class="recent-sub">' + (Number(r.count) || 0) + ' / 4 人 · 房间里还有空位，可随时加入</div>' +
+        '</div>' +
+        '</li>';
+    }).join('');
+  }
+
   function renderPlayerCard(card) {
     var box = $('meResult');
     var total = state.overview ? state.overview.players : 0;
@@ -818,6 +846,7 @@
     renderDepth();
     renderWeapons();
     renderRecent();
+    renderRooms();
   }
 
   // ---------- 数据加载 ----------
@@ -832,10 +861,12 @@
     try {
       var results = await Promise.all([
         api('/api/leaderboard?top=100'),
-        api('/api/stats/overview')
+        api('/api/stats/overview'),
+        api('/api/rooms')
       ]);
       state.board = Array.isArray(results[0]) ? results[0] : [];
       state.overview = results[1] || null;
+      state.rooms = Array.isArray(results[2]) ? results[2] : [];
       state.loaded = true;
       state.updatedAt = new Date();
 

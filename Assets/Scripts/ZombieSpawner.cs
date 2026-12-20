@@ -49,6 +49,19 @@ public class ZombieSpawner : MonoBehaviour
         z.Init(Game, Player, _currentSpeed, _currentHealth, pos, PickType());
         AliveCount++;
         SpawnedThisWave++;
+        CoopBridge.ReportSpawn(z);
+    }
+
+    /// <summary>队友收到主机 zspawn：用同一对象池建一只不跑 AI 的影子僵尸。</summary>
+    public Zombie SpawnRemote(int netId, ZombieType type, Vector3 pos, float speed, float health)
+    {
+        var z = GetFromPool();
+        z.Init(Game, Player, speed, health, pos, type);
+        z.NetId = netId;
+        z.NetworkGhost = true;
+        AliveCount++;
+        SpawnedThisWave++;
+        return z;
     }
 
     /// <summary>

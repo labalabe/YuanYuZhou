@@ -308,14 +308,15 @@ public static class Perks
         }
     }
 
-    // 稀有度抽取权重：三档相同 → 每档约 1/3（概率几乎相同）。
-    // 想拉开稀有度差距，改这三个常量即可（例如 70 / 25 / 5）。
+    // 稀有度抽取权重：普通 20.8% / 稀有 50.0% / 史诗 29.2%（单张卡）。
+    // 三选一里至少出现一张史诗的概率 ≈ 64%，至少一张稀有及以上 ≈ 96%。
+    // 想再调手感只改这三个常量（比例即概率），不必改抽取逻辑。
     public const float WeightCommon = 1f;
-    public const float WeightRare   = 1f;
-    public const float WeightEpic   = 1f;
+    public const float WeightRare   = 2.4f;
+    public const float WeightEpic   = 1.4f;
 
     /// <summary>
-    /// 按稀有度抽 3 个候选：普通 / 稀有 / 史诗三档权重相同，概率几乎相同。
+    /// 按稀有度抽候选：优先稀有/史诗，高档抽空时按剩余权重归一。
     /// 先定档位再档内取卡；某档不可用（武器体系过滤、进化互斥）或已抽空时，
     /// 其余可用档按权重归一，不会退回全池把稀有度打乱。
     /// 不再保底普通：否则第一格 100% 普通会让三档概率重新失衡。

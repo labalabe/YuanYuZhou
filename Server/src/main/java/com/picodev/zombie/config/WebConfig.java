@@ -28,6 +28,7 @@ public class WebConfig implements WebMvcConfigurer {
                         "/api/leaderboard",
                         "/api/leaderboard/player",
                         "/api/stats/overview",
+                        "/api/rooms",
                         "/api/health"
                 );
     }

@@ -88,6 +88,42 @@ public class ZombieGameManager : MonoBehaviour
     public RifleWeapon Gun { get { return _rifle; } }
     public bool HasGun { get { return _hasGun; } }
     public bool HasSword { get { return _hasSword; } }
+    public int Score { get { return _score; } }
+    public int Kills { get { return _kills; } }
+    public float CurrentHealth { get { return _health; } }
+
+    // ---------- 联机：队友侧只接收主机的世界状态 ----------
+    public void ApplyRemoteLayer(int layer)
+    {
+        _layer = Mathf.Clamp(layer, 0, Layers.Length - 1);
+        _phase = Phase.Combat;
+        _delay = 0f;
+        if (_backpack != null) _backpack.Hide();
+        _banner.text = Layers[_layer].Name + "\n[联机] 同步主机波次";
+        _banner.color = new Color(1f, 0.85f, 0.3f);
+    }
+
+    public void ApplyRemoteScore(int score, int kills)
+    {
+        _score = score;
+        _kills = kills;
+    }
+
+    public void ApplyRemoteRunOver(bool victory)
+    {
+        if (!_runActive) return;
+        _runActive = false;
+        _phase = Phase.Settle;
+        if (_choiceUI != null) _choiceUI.ClearNow();
+        if (_backpack != null) _backpack.Hide();
+        if (_banner != null)
+        {
+            _banner.text = (victory ? "队伍通关" : "队伍阵亡")
+                + "\n总分 " + _score + "   击杀 " + _kills
+                + "\n按手柄 A 键再来一局";
+            _banner.color = victory ? new Color(0.4f, 1f, 0.5f) : new Color(1f, 0.35f, 0.3f);
+        }
+    }
     // 线上结算（BackendClient 异步回调后追加到结算横幅）
     bool _settleVictory;
     bool _remoteReceived;
@@ -207,6 +243,7 @@ public class ZombieGameManager : MonoBehaviour
         _meteorTimer = 0f;
         _novaCd = 0f;
         _restNote = null;
+        CoopBridge.ResetRun();
         _maxHealth = baseMaxHealth;
         _health = _maxHealth;
 
@@ -458,10 +495,19 @@ public class ZombieGameManager : MonoBehaviour
         _phase = Phase.Combat;
         if (_backpack != null) _backpack.Hide();
         var L = Layers[_layer];
-        // 僵尸强化牌：数量 / 速度 / 血量在本层生效
-        _spawner.StartWave(L.Zombies + ZombieBuffs.CountAdd,
-                           L.Speed * ZombieBuffs.SpeedMul,
-                           L.Hp * ZombieBuffs.HpMul);
+        int count = L.Zombies + ZombieBuffs.CountAdd;
+        float speed = L.Speed * ZombieBuffs.SpeedMul;
+        float hp = L.Hp * ZombieBuffs.HpMul;
+        // 联机队友不自己刷怪，等主机的 zspawn / zsync；主机负责权威结算并广播层号
+        if (CoopClient.IsClient)
+        {
+            _banner.text = L.Name + "\n[联机] 等待主机同步…";
+            _banner.color = new Color(1f, 0.85f, 0.3f);
+            _delay = nextFloorDelay;
+            return;
+        }
+        _spawner.StartWave(count, speed, hp);
+        CoopBridge.ReportLayer(_layer, count, speed, hp);
         _banner.text = L.Name + (!string.IsNullOrEmpty(_restNote) ? "\n" + _restNote : "");
         _restNote = null;
         _banner.color = new Color(1f, 0.85f, 0.3f);
@@ -477,12 +523,14 @@ public class ZombieGameManager : MonoBehaviour
 
         // 狂怒词条读这里：血量比例每帧同步，武器不需要持有 GameManager 引用。
         Perks.PlayerHpRatio = _maxHealth > 0f ? Mathf.Clamp01(_health / _maxHealth) : 1f;
+        CoopBridge.Tick();
 
         if (_runActive)
         {
             _runTime += Time.deltaTime;
 
-            if (_phase == Phase.Combat && _spawner != null && _spawner.WaveFinished())
+            // 队友的波次由主机推进，本地 spawner 不刷怪，不能自己判定清场
+            if (!CoopClient.IsClient && _phase == Phase.Combat && _spawner != null && _spawner.WaveFinished())
             {
                 _delay -= Time.deltaTime;
                 if (_delay <= 0f)
@@ -554,6 +602,8 @@ public class ZombieGameManager : MonoBehaviour
                       + "\n分数 " + _score + "   击杀 " + _kills
                       + "\n词条 " + Perks.TotalOwned + "   " + TimeText()
                       + "\n线上 " + (BackendClient.Online ? BackendClient.Username : "离线");
+            string coop = CoopClient.StatusLine;
+            if (!string.IsNullOrEmpty(coop)) _hud.text += "\n" + coop;
             // Weak damage cue: HP text fades from a soft red back to white.
             _hud.color = Color.Lerp(Color.white, new Color(1f, 0.42f, 0.38f), Mathf.Clamp01(_hpAlert));
         }
@@ -769,6 +819,7 @@ public class ZombieGameManager : MonoBehaviour
     {
         _runActive = false;
         _phase = Phase.Settle;
+        CoopBridge.ReportRunOver(victory);
         _choiceUI.ClearNow();
         if (_backpack != null) _backpack.Hide();
 

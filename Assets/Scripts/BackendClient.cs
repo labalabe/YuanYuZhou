@@ -108,6 +108,8 @@ public class BackendClient : MonoBehaviour
 
     public static bool Online { get { return Instance != null && Instance._loggedIn; } }
     public static string Username { get { return Instance != null ? Instance._username : ""; } }
+    /// <summary>联机房间 WebSocket 握手用；未登录时为空串。</summary>
+    public static string Token { get { return Instance != null && Instance._loggedIn ? Instance._token : ""; } }
 
     static string _baseUrl;
     public static string BaseUrl

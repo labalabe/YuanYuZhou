@@ -30,6 +30,15 @@ public class Zombie : MonoBehaviour
 
     public ZombieType Type { get; private set; }
 
+    // ---------- 联机（主机权威）----------
+    /// <summary>主机分配的僵尸网络 id；0 表示本机单机僵尸。</summary>
+    public int NetId { get; set; }
+    /// <summary>远端同步的僵尸：不跑本地 AI，只由 zsync 消息搬运位置。</summary>
+    public bool NetworkGhost { get; set; }
+    /// <summary>同步给队友的当前血量（用于命中反馈）。</summary>
+    public float HealthForSync { get { return _health; } }
+    public float SpeedForSync { get { return _speed; } }
+
     /// <summary>场上活着的僵尸（瞄准吸附、爆炸查找都要用）。</summary>
     public static readonly List<Zombie> Active = new List<Zombie>();
 
@@ -497,6 +506,8 @@ public class Zombie : MonoBehaviour
         var st = TypeInfo[(int)type];
 
         Game = game;
+        NetId = 0;
+        NetworkGhost = false;
         _player = player;
         _speed = speed * st.SpeedMul;
         _maxHealth = health * st.HpMul;
@@ -562,6 +573,14 @@ public class Zombie : MonoBehaviour
                 RestoreMaterials();
                 gameObject.SetActive(false);
             }
+            return;
+        }
+
+        // 联机队友看到的僵尸由主机发来的 zsync 驱动，本地不跑 AI（否则会走偏）
+        if (NetworkGhost)
+        {
+            _walkPhase += Time.deltaTime * 1.8f;
+            ApplyWalkPose(_walkPhase, 0.12f, 0.35f);
             return;
         }
 
@@ -797,9 +816,10 @@ public class Zombie : MonoBehaviour
         if (_health <= 0f) Die();
     }
 
-    public void TakeDamage(float damage, bool headshot, Vector3 hitPoint)
+    public void TakeDamage(float damage, bool headshot, Vector3 hitPoint, bool fromNetwork = false)
     {
         if (IsDead) return;
+        if (!fromNetwork) CoopBridge.ReportHit(this, damage, headshot, hitPoint);
         _health -= damage;
         _flashTimer = 0.08f;
         GameSfx.PlayZombieHit(headshot);
@@ -823,7 +843,20 @@ public class Zombie : MonoBehaviour
         RestoreMaterials();
         if (_bodyCol != null) _bodyCol.enabled = false;
         if (_headCol != null) _headCol.enabled = false;
+        if (!NetworkGhost) CoopBridge.ReportDeath(this);
         if (Game != null) Game.OnZombieKilled(this);
+    }
+
+    /// <summary>队友收到主机的 zdead：只做本地表现，不计分、不再上报。</summary>
+    public void DieFromNetwork()
+    {
+        if (IsDead) return;
+        IsDead = true;
+        _deadTimer = 0.5f;
+        _flashTimer = 0f;
+        RestoreMaterials();
+        if (_bodyCol != null) _bodyCol.enabled = false;
+        if (_headCol != null) _headCol.enabled = false;
     }
 
     public void Deactivate()
