@@ -655,6 +655,9 @@ public static class ForestBuilder
             float x = Random.Range(-HalfSize + 1f, HalfSize - 1f);
             float z = Random.Range(-HalfSize + 1f, HalfSize - 1f);
             if (OnPath(x, z, 0.7f)) continue;
+            // 复活点篝火空地：清掉这块区域的石头，用固定的篝火模型替换掉原来的石头
+            float dx = x - CampScene.SpotX, dz = z - CampScene.SpotZ;
+            if (dx * dx + dz * dz < CampScene.ClearRadius * CampScene.ClearRadius) continue;
             float s = Random.Range(0.42f, 1.10f);
             Vector3 pos = new Vector3(x, TerrainHeight(x, z) + 0.45f * s, z);
             Quaternion rot = Quaternion.Euler(Random.Range(-16f, 16f),

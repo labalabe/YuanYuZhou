@@ -21,15 +21,18 @@ public class BossHealthBar : MonoBehaviour
     public static BossHealthBar Create(Transform camera)
     {
         var go = new GameObject("BossHealthBar");
+        // 关键：组件对象必须挂在相机下，且可视内容挂在组件对象下（不是直接挂相机）。
+        // 否则 go.SetActive(false) 只隐藏空对象，挂相机上的条会一直显示。
+        go.transform.SetParent(camera, false);
         var bar = go.AddComponent<BossHealthBar>();
-        bar.Build(camera);
+        bar.Build();
         return bar;
     }
 
-    void Build(Transform cam)
+    void Build()
     {
         _root = new GameObject("Bar Root").transform;
-        _root.SetParent(cam, false);
+        _root.SetParent(transform, false);   // 挂到组件对象下，SetActive 才能整体隐藏
         _root.localPosition = new Vector3(0f, -0.62f, 1.25f);
         _root.localRotation = Quaternion.identity;
 

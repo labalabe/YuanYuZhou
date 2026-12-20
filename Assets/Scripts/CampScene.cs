@@ -1,32 +1,24 @@
 using UnityEngine;
 
 /// <summary>
-/// 营地篝火场景：用 Resources/Camp/camp_pack.fbx（石圈+火焰+铁吊架）。
-/// 只在选牌阶段（开局配置 / 营地强化牌）出现，放在玩家前方地面，带脉动火光；
-/// 战斗 / 结算 / 菜单隐藏。篝火无碰撞体，不遮挡卡牌射线交互。
+/// 复活点篝火场景：用 Resources/Camp/camp_pack.fbx（石圈+火焰+铁吊架）。
+/// 固定在开局复活点附近的小块空地上，常驻显示（所有阶段都在），带脉动火光。
+/// 用它替换掉复活点原本的那块程序化石头；无碰撞体，不挡移动/射线。
 /// </summary>
 public class CampScene : MonoBehaviour
 {
-    public Transform Player;   // rig（地面位置 + 朝向）
-    public Transform Head;     // 相机（取眼高）
+    // 复活点固定位置：玩家出生在原点朝 +Z，篝火放在前方 2m 的小空地
+    public const float SpotX = 0f;
+    public const float SpotZ = 2.0f;
+    // 清掉这块空地周围的程序化石头（替换掉原来的石头）
+    public const float ClearRadius = 2.6f;
 
-    const float Scale = 1.8f;          // 篝火放大倍数（原高约 1.19m → 约 2.1m）
+    const float Scale = 1.05f;         // 比之前更小（原 1.8），贴近复活点装饰的尺寸
     const float GroundOffset = 0.66f;  // 模型底部相对原点的下沉量（min.y ≈ -0.66）
-    const float PlaceDistance = 2.8f;  // 摆放在玩家前方多远（卡牌在 1.1m，篝火在其后）
 
     GameObject _fire;
     Light _light;
-    bool _active;
     float _t;
-
-    /// <summary>由 ZombieGameManager 每帧状态驱动；从隐藏切到显示时重新摆位。</summary>
-    public void SetActive(bool on)
-    {
-        if (on == _active) return;
-        _active = on;
-        if (_fire != null) _fire.SetActive(on);
-        if (on) Place();
-    }
 
     void Awake() { Build(); }
 
@@ -62,37 +54,25 @@ public class CampScene : MonoBehaviour
         _light = lightGo.AddComponent<Light>();
         _light.type = LightType.Point;
         _light.color = new Color(1f, 0.52f, 0.20f);
-        _light.range = 7f;
+        _light.range = 6f;
         _light.intensity = 2.2f;
         _light.shadows = LightShadows.None;
 
-        _fire.SetActive(false);
         Place();
     }
 
     void Place()
     {
         if (_fire == null) return;
-        Vector3 origin = Player != null ? Player.position : Vector3.zero;
-        Vector3 fwd = Head != null ? Head.forward : (Player != null ? Player.forward : Vector3.forward);
-        fwd.y = 0f;
-        if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.forward;
-        fwd.Normalize();
-
-        float x = origin.x + fwd.x * PlaceDistance;
-        float z = origin.z + fwd.z * PlaceDistance;
-        // 靠近边界时往场地中心收，避免篝火落到森林外
-        x = Mathf.Clamp(x, -ForestBuilder.MoveLimit + 2f, ForestBuilder.MoveLimit - 2f);
-        z = Mathf.Clamp(z, -ForestBuilder.MoveLimit + 2f, ForestBuilder.MoveLimit - 2f);
-        float ground = ForestBuilder.TerrainHeight(x, z);
-        _fire.transform.position = new Vector3(x, ground + GroundOffset * Scale, z);
-        // 铁吊架朝向玩家（模型吊架朝 +Z，转 180° 面向玩家）
-        _fire.transform.rotation = Quaternion.LookRotation(-fwd, Vector3.up);
+        float ground = ForestBuilder.TerrainHeight(SpotX, SpotZ);
+        _fire.transform.position = new Vector3(SpotX, ground + GroundOffset * Scale, SpotZ);
+        // 铁吊架朝向玩家出生点（模型吊架朝 +Z，转 180° 面向原点）
+        _fire.transform.rotation = Quaternion.LookRotation(Vector3.back, Vector3.up);
     }
 
     void Update()
     {
-        if (!_active || _light == null) return;
+        if (_light == null) return;
         _t += Time.deltaTime;
         // 火光轻微闪烁：两个不同频率叠加，比单一正弦更自然
         float flicker = 0.82f + 0.13f * Mathf.Sin(_t * 7.3f) + 0.09f * Mathf.Sin(_t * 13.7f + 1.2f);

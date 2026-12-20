@@ -96,15 +96,10 @@ public static class BossGatePreview
         sun.color = new Color(1f, 0.82f, 0.62f);
         sun.intensity = 1.4f;
         sunGo.transform.rotation = UnityEngine.Quaternion.Euler(42f, -28f, 0f);
-        // 玩家 rig 在原点，相机朝 +Z 站在眼高 1.6m
-        var rig = new GameObject("Player");
-        rig.transform.position = Vector3.zero;
+        // 篝火固定在复活点前方 (0,0,2)，相机朝 +Z 站在原点眼高 1.6m 看向它
         var go = new GameObject("CampScene");
         var cs = go.AddComponent<CampScene>();
-        cs.Player = rig.transform;
-        cs.Head = cam.transform;
         cs.Build();
-        cs.SetActive(true);
         // 编辑模式不跑 Update，火光已由 Build 赋初值
         Render(cam, "camp_fire_scene.png");
     }
