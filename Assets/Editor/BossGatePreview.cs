@@ -5,7 +5,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 
 /// <summary>
-/// 隐藏关卡血量门槛预览：启动菜单（去掉隐藏关卡卡）+ 队伍平均血量条的三种状态。
+/// 隐藏关卡预览：启动菜单（去掉隐藏关卡卡）+ 双生 BOSS 血量条的三种状态（满血/半血/濒死）。
 /// 只用于编辑器出图，不参与打包。
 /// </summary>
 public static class BossGatePreview
@@ -23,9 +23,10 @@ public static class BossGatePreview
     public static void RenderAll()
     {
         RenderMenu();
-        RenderBar("boss_health_bar_ready.png", 0.87f, false);
-        RenderBar("boss_health_bar_low.png", 0.63f, false);
-        RenderBar("boss_health_bar_boss.png", 0.72f, true);
+        // 两只 BOSS 总血量 = 60 × 60 × 2 = 7200
+        RenderBar("boss_health_bar_full.png", 7200f, 7200f);
+        RenderBar("boss_health_bar_half.png", 3600f, 7200f);
+        RenderBar("boss_health_bar_low.png", 900f, 7200f);
         Debug.Log("[BossGatePreview] done");
     }
 
@@ -57,11 +58,11 @@ public static class BossGatePreview
         Render(cam, "boss_gate_menu.png");
     }
 
-    static void RenderBar(string file, float ratio, bool boss)
+    static void RenderBar(string file, float remaining, float total)
     {
         var cam = NewCam();
-        var bar = TeamHealthBar.Create(cam.transform);
-        bar.Set(ratio, boss);
+        var bar = BossHealthBar.Create(cam.transform);
+        bar.Set(remaining, total);
         Render(cam, file);
     }
 

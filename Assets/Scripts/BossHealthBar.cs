@@ -1,15 +1,14 @@
 using UnityEngine;
 
 /// <summary>
-/// 相机下方的队伍平均血量条：显示队伍平均血量、80% 隐藏关卡门槛刻度与达标状态。
-/// 单机只统计自己，联机把房间内队友的血量比例一起取平均（CoopClient.AverageHealthRatio）。
-/// 条形全部用无碰撞体的 Cube + 自发光材质，不挡子弹射线、不吃阴影。
+/// 隐藏关卡双生 BOSS 血量条：显示两只 BOSS 当前剩余血量合计 / 总血量。
+/// 只在 BOSS 战期间显示，平时隐藏。血量已按用户要求放大 10 倍（普通基准 ×6 → ×60，两只合计 7200）。
+/// 无碰撞体、不投阴影，避免挡住射击射线。
 /// </summary>
-public class TeamHealthBar : MonoBehaviour
+public class BossHealthBar : MonoBehaviour
 {
-    const float W = 0.56f;      // 条宽（米，世界空间）
-    const float H = 0.026f;     // 条高
-    const float Gate = 0.80f;   // 与 ZombieGameManager.BossHealthGate 一致
+    const float W = 0.72f;      // 条宽，比原来的队伍血量条更长更醒目
+    const float H = 0.030f;
 
     Transform _root;
     Transform _fill;
@@ -17,12 +16,12 @@ public class TeamHealthBar : MonoBehaviour
     Material _backMat;
     Material _tickMat;
     TextMesh _label;
-    TextMesh _gateLabel;
+    TextMesh _note;
 
-    public static TeamHealthBar Create(Transform camera)
+    public static BossHealthBar Create(Transform camera)
     {
-        var go = new GameObject("TeamHealthBar");
-        var bar = go.AddComponent<TeamHealthBar>();
+        var go = new GameObject("BossHealthBar");
+        var bar = go.AddComponent<BossHealthBar>();
         bar.Build(camera);
         return bar;
     }
@@ -31,27 +30,26 @@ public class TeamHealthBar : MonoBehaviour
     {
         _root = new GameObject("Bar Root").transform;
         _root.SetParent(cam, false);
-        // 屏幕下方居中，避开左上常驻 HUD 与右下结算横幅，也不挡准星
         _root.localPosition = new Vector3(0f, -0.62f, 1.25f);
         _root.localRotation = Quaternion.identity;
 
         _backMat = Emissive(new Color(0.045f, 0.052f, 0.085f), new Color(0.05f, 0.09f, 0.16f));
-        _fillMat = Emissive(new Color(0.28f, 0.62f, 0.40f), new Color(0.45f, 1f, 0.68f));
+        _fillMat = Emissive(new Color(0.48f, 0.30f, 0.68f), new Color(0.75f, 0.45f, 1f));
         _tickMat = Emissive(new Color(0.95f, 0.78f, 0.32f), new Color(1f, 0.85f, 0.35f));
 
         Cube("Back", _root, new Vector3(W + 0.012f, H + 0.014f, 0.003f),
             new Vector3(0f, 0f, 0.004f), _backMat);
         _fill = Cube("Fill", _root, new Vector3(W, H, 0.003f), Vector3.zero, _fillMat);
-        // 80% 门槛刻度：达标线一眼可见
-        Cube("Gate Tick", _root, new Vector3(0.005f, H + 0.030f, 0.003f),
-            new Vector3(-W * 0.5f + W * Gate, 0f, -0.002f), _tickMat);
+        // 半血刻度，方便看清 BOSS 是否过半
+        Cube("Half Tick", _root, new Vector3(0.005f, H + 0.026f, 0.003f),
+            new Vector3(0f, 0f, -0.002f), _tickMat);
 
-        _label = MakeText(new Vector3(0f, 0.056f, -0.002f), "血量 100%",
-            0.0082f, 48, Color.white, FontStyle.Bold);
-        _gateLabel = MakeText(new Vector3(-W * 0.5f + W * Gate, -0.052f, -0.002f), "80%",
-            0.0055f, 48, new Color(1f, 0.85f, 0.35f), FontStyle.Normal);
+        _label = MakeText(new Vector3(0f, 0.058f, -0.002f), "双生 BOSS 血量 7200 / 7200  100%",
+            0.0082f, 48, new Color(1f, 0.82f, 0.92f), FontStyle.Bold);
+        _note = MakeText(new Vector3(0f, -0.052f, -0.002f), "体力 ×60（原 6 倍 ×10） · 伤害即积分",
+            0.0055f, 48, new Color(0.85f, 0.78f, 0.95f), FontStyle.Normal);
 
-        Set(1f, false);
+        Set(1f, 1f);
     }
 
     static Material Emissive(Color baseColor, Color glow)
@@ -102,33 +100,28 @@ public class TeamHealthBar : MonoBehaviour
         return tm;
     }
 
-    /// <summary>每帧由 ZombieGameManager.UpdateHud 调用。</summary>
-    public void Set(float ratio, bool bossActive)
+    /// <summary>每帧由 ZombieGameManager.Update 调用。</summary>
+    public void Set(float remaining, float total)
     {
         if (_root == null) return;
-        ratio = Mathf.Clamp01(ratio);
-        float w = Mathf.Max(0.0005f, W * ratio);
+        total = Mathf.Max(1f, total);
+        float frac = Mathf.Clamp01(remaining / total);
+        float w = Mathf.Max(0.0005f, W * frac);
         _fill.localScale = new Vector3(w, H, 0.003f);
         _fill.localPosition = new Vector3(-W * 0.5f + w * 0.5f, 0f, 0f);
 
-        bool ready = ratio > Gate;
-        Color c = bossActive ? new Color(0.72f, 0.45f, 1f)
-                : ready ? new Color(0.45f, 1f, 0.68f)
-                        : new Color(1f, 0.60f, 0.30f);
-        float pulse = ready || bossActive ? 1.15f + 0.25f * Mathf.Sin(Time.time * 4f) : 0.85f;
-        _fillMat.color = c * 0.7f;
-        _fillMat.SetColor("_EmissionColor", c * pulse);
+        // 满血紫 → 半血橙 → 濒死红，越危险脉动越快
+        Color c = frac > 0.5f
+            ? Color.Lerp(new Color(1f, 0.60f, 0.35f), new Color(0.78f, 0.48f, 1f), (frac - 0.5f) * 2f)
+            : Color.Lerp(new Color(1f, 0.28f, 0.28f), new Color(1f, 0.60f, 0.35f), frac * 2f);
+        float speed = 3f + (1f - frac) * 7f;
+        _fillMat.color = c * 0.75f;
+        _fillMat.SetColor("_EmissionColor", c * (1.05f + 0.22f * Mathf.Sin(Time.time * speed)));
 
-        int n = CoopClient.HealthSampleCount;
-        string state = bossActive ? "隐藏关卡进行中"
-                     : ready ? "隐藏关卡就绪"
-                             : "未达 80% 门槛";
-        _label.text = (n > 1 ? "队伍平均血量 " : "血量 ")
-                    + Mathf.RoundToInt(ratio * 100f) + "%   " + state;
-        _label.color = bossActive ? new Color(0.86f, 0.72f, 1f)
-                     : ready ? new Color(0.72f, 1f, 0.82f)
-                             : new Color(1f, 0.85f, 0.70f);
-        if (_gateLabel != null) _gateLabel.gameObject.SetActive(!bossActive);
+        _label.text = "双生 BOSS 血量 " + Mathf.RoundToInt(Mathf.Max(0f, remaining)) + " / "
+                    + Mathf.RoundToInt(total) + "   " + Mathf.RoundToInt(frac * 100f) + "%";
+        _label.color = c * 0.45f + new Color(0.55f, 0.55f, 0.55f);
+        if (_note != null) _note.gameObject.SetActive(frac > 0f);
     }
 
     void OnDestroy()
