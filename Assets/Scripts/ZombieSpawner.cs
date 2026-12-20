@@ -29,6 +29,62 @@ public class ZombieSpawner : MonoBehaviour
         _spawning = true;
     }
 
+    /// <summary>隐藏关卡 BOSS 与玩家的水平距离（左右各一只）。</summary>
+    public const float BossSpawnDistance = 15f;
+
+    /// <summary>
+    /// 隐藏关卡：以玩家朝向的左右两侧各刷一只 BOSS，不再逐个随机刷小怪。
+    /// 血量由 Manager 给定（普通僵尸体力的 6 倍），BOSS 自身不再叠类型系数。
+    /// </summary>
+    public void StartBossWave(float speed, float health)
+    {
+        _toSpawn = 0;
+        _spawning = false;
+        SpawnedThisWave = 0;
+        AliveCount = 0;
+        _currentSpeed = speed;
+        _currentHealth = health;
+
+        Vector3 origin = Player != null ? Player.position : Vector3.zero;
+        Vector3 right = Player != null ? Player.right : Vector3.right;
+        right.y = 0f;
+        if (right.sqrMagnitude < 0.01f) right = Vector3.right;
+        right.Normalize();
+
+        SpawnBoss(origin - right * BossSpawnDistance, -right);   // 左侧
+        SpawnBoss(origin + right * BossSpawnDistance, right);    // 右侧
+    }
+
+    void SpawnBoss(Vector3 want, Vector3 dir)
+    {
+        var pos = BossSpawnPoint(want, dir);
+        var z = GetFromPool();
+        z.Init(Game, Player, _currentSpeed, _currentHealth, pos, ZombieType.Boss);
+        AliveCount++;
+        SpawnedThisWave++;
+        CoopBridge.ReportSpawn(z);
+    }
+
+    /// <summary>沿指定方向找一块能放下巨型 BOSS 的空地（避开树石与边界）。</summary>
+    Vector3 BossSpawnPoint(Vector3 want, Vector3 dir)
+    {
+        Vector3 origin = Player != null ? Player.position : Vector3.zero;
+        for (int a = 0; a < 14; a++)
+        {
+            float d = BossSpawnDistance - 2f + a * 0.7f;
+            float deg = (a % 2 == 0 ? 1f : -1f) * (a / 2) * 9f;
+            var d2 = Quaternion.Euler(0f, deg, 0f) * dir;
+            float x = origin.x + d2.x * d, z = origin.z + d2.z * d;
+            if (Mathf.Abs(x) > ForestBuilder.MoveLimit - 2f ||
+                Mathf.Abs(z) > ForestBuilder.MoveLimit - 2f) continue;
+            var p = new Vector3(x, ForestBuilder.TerrainHeight(x, z), z);
+            if (!ForestBuilder.IsBlocked(p)) return p;
+        }
+        float cx = Mathf.Clamp(want.x, -ForestBuilder.MoveLimit, ForestBuilder.MoveLimit);
+        float cz = Mathf.Clamp(want.z, -ForestBuilder.MoveLimit, ForestBuilder.MoveLimit);
+        return new Vector3(cx, ForestBuilder.TerrainHeight(cx, cz), cz);
+    }
+
     void Update()
     {
         if (!_spawning) return;

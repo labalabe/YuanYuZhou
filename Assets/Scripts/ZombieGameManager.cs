@@ -82,6 +82,18 @@ public class ZombieGameManager : MonoBehaviour
     bool _startupDone;       // 选完模式才允许开局（也挡住 A 键重开的误触）
     string _restNote;        // 本阶段选了「休整」时，进层横幅附带的回血提示
 
+    // ---------- 隐藏关卡 / 双生 BOSS ----------
+    /// <summary>BOSS 体力 = 普通僵尸基准体力的 6 倍。</summary>
+    public const float BossHealthMul = 6f;
+    /// <summary>隐藏关卡每点伤害折算的积分。</summary>
+    public const float BossScorePerDamage = 1f;
+    bool _bossRun;           // 本局是否是隐藏关卡
+    float _bossDamage;       // 对两只 BOSS 造成的累计伤害（用来算积分）
+    public bool IsBossRun { get { return _bossRun; } }
+    public float BossDamage { get { return _bossDamage; } }
+    /// <summary>两只 BOSS 的总血量，用于 HUD 的伤害进度。</summary>
+    public float BossTotalHealth { get { return Layers[0].Hp * BossHealthMul * 2f; } }
+
     /// <summary>休整回复的最大生命比例（每个阶段营地都可选一次休整）。</summary>
     public const float RestHealRatio = 0.40f;
     public int RestHealAmount { get { return Mathf.CeilToInt(_maxHealth * RestHealRatio); } }
@@ -202,10 +214,14 @@ public class ZombieGameManager : MonoBehaviour
     void OnStartupDone(string mode)
     {
         _startupDone = true;
+        _bossRun = mode == "boss";
+        if (_bossRun) CoopClient.DisableCoop();   // 隐藏关卡是单人挑战，不进联机房间
         _hud.gameObject.SetActive(true);
         _banner.gameObject.SetActive(true);
         if (mode == "coop")
             _banner.text = "联机房间 " + CoopClient.RoomCode + "\n选择开局配置";
+        else if (_bossRun)
+            _banner.text = "隐藏关卡已开启";
         StartRun();
     }
 
@@ -254,9 +270,10 @@ public class ZombieGameManager : MonoBehaviour
         _loadout = Loadout.Dual;
         _hasSword = true;
         _hasGun = true;
-        _layer = Mathf.Clamp(debugStartLayer, 0, Layers.Length - 1);
+        _layer = _bossRun ? 0 : Mathf.Clamp(debugStartLayer, 0, Layers.Length - 1);
         _score = 0;
         _kills = 0;
+        _bossDamage = 0f;
         _runTime = 0f;
         _hpAlert = 0f;
         _delay = 0f;
@@ -285,8 +302,9 @@ public class ZombieGameManager : MonoBehaviour
     {
         _phase = Phase.Loadout;
         if (_backpack != null) _backpack.Hide();
-        _banner.text = "选择开局配置";
-        _banner.color = new Color(0.8f, 0.85f, 1f);
+        // 隐藏关卡一样有开局牌选择（沿用普通模式的武器配置与营地强化牌）
+        _banner.text = _bossRun ? "隐藏关卡 · 选择开局配置" : "选择开局配置";
+        _banner.color = _bossRun ? new Color(0.6f, 1f, 0.75f) : new Color(0.8f, 0.85f, 1f);
 
         var opts = new List<PerkChoiceUI.Option>
         {
@@ -434,8 +452,8 @@ public class ZombieGameManager : MonoBehaviour
         });
 
         _choiceUI.ShowOptions(opts);
-        _banner.text = "营地\n选择一张强化 或 休整";
-        _banner.color = new Color(0.55f, 0.95f, 1f);
+        _banner.text = _bossRun ? "隐藏营地\n选择一张强化 或 休整" : "营地\n选择一张强化 或 休整";
+        _banner.color = _bossRun ? new Color(0.6f, 1f, 0.78f) : new Color(0.55f, 0.95f, 1f);
     }
 
     /// <summary>休整：回复最大生命的 40%，放弃本阶段强化（含僵尸强化选择），直接进入下一层。</summary>
@@ -479,7 +497,7 @@ public class ZombieGameManager : MonoBehaviour
             });
         }
         _choiceUI.ShowOptions(opts);
-        _banner.text = "僵尸强化\n选择一张换积分倍率";
+        _banner.text = _bossRun ? "僵尸强化\n选一张换伤害积分倍率" : "僵尸强化\n选择一张换积分倍率";
         _banner.color = new Color(1f, 0.55f, 0.35f);
         return true;
     }
@@ -509,9 +527,9 @@ public class ZombieGameManager : MonoBehaviour
 
         if (_rifle != null && _hasGun) _rifle.ApplyPerks();
 
-        // 一层结束后（_layer > 0）：词条选完，再单独选一张僵尸强化牌；
-        // 开局前的营地（_layer == 0）没有僵尸强化这一步。
-        if (_layer > 0 && ShowZombieBuffChoice()) return;
+        // 一层结束后（_layer > 0）以及隐藏关卡开局：词条选完，再单独选一张僵尸强化牌。
+        // 隐藏关卡沿用同一套僵尸强化牌，用「BOSS 变强」换伤害积分倍率。
+        if ((_layer > 0 || _bossRun) && ShowZombieBuffChoice()) return;
         BeginLayer();
     }
 
@@ -519,6 +537,7 @@ public class ZombieGameManager : MonoBehaviour
     {
         _phase = Phase.Combat;
         if (_backpack != null) _backpack.Hide();
+        if (_bossRun) { BeginBossLayer(); return; }
         var L = Layers[_layer];
         int count = L.Zombies + ZombieBuffs.CountAdd;
         float speed = L.Speed * ZombieBuffs.SpeedMul;
@@ -536,6 +555,28 @@ public class ZombieGameManager : MonoBehaviour
         _banner.text = L.Name + (!string.IsNullOrEmpty(_restNote) ? "\n" + _restNote : "");
         _restNote = null;
         _banner.color = new Color(1f, 0.85f, 0.3f);
+        _delay = nextFloorDelay;
+    }
+
+    /// <summary>隐藏关卡战斗：左右各一只 BOSS，体力为普通僵尸基准的 6 倍，按伤害计分。</summary>
+    void BeginBossLayer()
+    {
+        // 血量严格是普通僵尸基准的 6 倍（僵尸强化牌只换积分倍率，不再加 BOSS 血量）；
+        // 速度/伤害/攻速仍受僵尸强化牌影响，让「沿用僵尸的强化牌」真正生效。
+        float hp = Layers[0].Hp * BossHealthMul;
+        float speed = 0.85f * ZombieBuffs.SpeedMul;
+        // 联机队友不自己刷怪，等主机的 zspawn / zsync
+        if (CoopClient.IsClient)
+        {
+            _banner.text = "隐藏关卡\n[联机] 等待主机同步…";
+            _banner.color = new Color(1f, 0.85f, 0.3f);
+            _delay = nextFloorDelay;
+            return;
+        }
+        _spawner.StartBossWave(speed, hp);
+        CoopBridge.ReportLayer(0, 2, speed, hp);
+        _banner.text = "隐藏关卡 · 双生 BOSS\n左右两侧各一只  体力×6\n造成的伤害即积分";
+        _banner.color = new Color(0.55f, 1f, 0.72f);
         _delay = nextFloorDelay;
     }
 
@@ -563,9 +604,14 @@ public class ZombieGameManager : MonoBehaviour
                 _delay -= Time.deltaTime;
                 if (_delay <= 0f)
                 {
-                    _layer++;
-                    if (_layer >= Layers.Length) EndRun(true);
-                    else BeginCamp();
+                    // 隐藏关卡只有一场 BOSS 战，清场即通关；普通模式继续逐层推进
+                    if (_bossRun) EndRun(true);
+                    else
+                    {
+                        _layer++;
+                        if (_layer >= Layers.Length) EndRun(true);
+                        else BeginCamp();
+                    }
                 }
             }
 
@@ -626,8 +672,10 @@ public class ZombieGameManager : MonoBehaviour
         {
             // 弹药数已移到手枪旁的悬浮文字（RifleWeapon.BuildAmmoLabel），HUD 不再重复显示
             _hud.text = "生命 " + Mathf.Max(0, Mathf.CeilToInt(_health)) + "/" + Mathf.CeilToInt(_maxHealth)
-                      + "   第 " + Mathf.Min(_layer + 1, Layers.Length) + " 层/" + Layers.Length
+                      + (_bossRun ? "   隐藏关卡" : "   第 " + Mathf.Min(_layer + 1, Layers.Length) + " 层/" + Layers.Length)
                       + "\n分数 " + _score + "   击杀 " + _kills
+                      + (_bossRun ? "\nBOSS 伤害 " + Mathf.RoundToInt(_bossDamage) + "/" + Mathf.RoundToInt(BossTotalHealth)
+                                    + "   (伤害即积分)" : "")
                       + "\n词条 " + Perks.TotalOwned + "   " + TimeText()
                       + "\n线上 " + (BackendClient.Online ? BackendClient.Username : "离线");
             string coop = CoopClient.StatusLine;
@@ -686,13 +734,24 @@ public class ZombieGameManager : MonoBehaviour
     public void OnZombieHit(Zombie zombie, bool headshot, Vector3 point)
     {
         if (!_runActive) return;
+        // 隐藏关卡按实际伤害计分（OnDamageDealt），不再叠固定命中分
+        if (_bossRun) return;
         _score += Mathf.RoundToInt((headshot ? 30 : 10) * ZombieBuffs.ScoreMul);
+    }
+
+    /// <summary>隐藏关卡专用：把对 BOSS 造成的实际伤害折算成积分（每点 1 分）。</summary>
+    public void OnDamageDealt(float damage, Zombie target)
+    {
+        if (!_runActive || !_bossRun || damage <= 0f) return;
+        if (target == null || target.Type != ZombieType.Boss) return;
+        _bossDamage += damage;
+        _score = Mathf.RoundToInt(_bossDamage * BossScorePerDamage * ZombieBuffs.ScoreMul);
     }
 
     public void OnZombieKilled(Zombie zombie)
     {
         if (!_runActive) return;
-        _score += Mathf.RoundToInt(20 * ZombieBuffs.ScoreMul);
+        if (!_bossRun) _score += Mathf.RoundToInt(20 * ZombieBuffs.ScoreMul);
         _kills++;
         if (Perks.LifestealPerKill > 0)
             _health = Mathf.Min(_health + Perks.LifestealPerKill, _maxHealth);
@@ -880,12 +939,15 @@ public class ZombieGameManager : MonoBehaviour
     /// <summary>结算横幅文本：本地结算 + 线上排名（异步结果到达后追加）。</summary>
     string SettleText(bool victory)
     {
-        string text = (victory ? "通关" : "阵亡")
+        string text = (_bossRun ? "隐藏关卡 " : "") + (victory ? "通关" : "阵亡")
             + "\n分数 " + _score
             + (ZombieBuffs.ScoreMul > 1.001f
                 ? "  (强化×" + ZombieBuffs.ScoreMul.ToString("F2") + ")"
                 : "")
-            + "\n第 " + Mathf.Min(_layer + 1, Layers.Length) + " 层 /" + Layers.Length
+            + (_bossRun
+                ? "\nBOSS 伤害 " + Mathf.RoundToInt(_bossDamage) + " / " + Mathf.RoundToInt(BossTotalHealth)
+                  + "\n伤害积分 " + _score
+                : "\n第 " + Mathf.Min(_layer + 1, Layers.Length) + " 层 /" + Layers.Length)
             + "\n击杀 " + _kills
             + "\n用时 " + TimeText();
         if (_remoteReceived)

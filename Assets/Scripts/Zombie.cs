@@ -7,6 +7,7 @@ public enum ZombieType
     Ranger,      // 普通僵尸：基准，标准体型
     Lumberjack,  // 大型僵尸：血厚、慢、个头大（壮硕模型）
     Hiker,       // 小型灵活僵尸：脆、快、个头小（瘦小模型）
+    Boss,        // 隐藏关卡 BOSS：树妖巨人，身高约树的一半
 }
 
 /// <summary>
@@ -72,19 +73,25 @@ public class Zombie : MonoBehaviour
         public TypeStats(float hp, float sp, float h) { HpMul = hp; SpeedMul = sp; HeightMul = h; }
     }
 
+    /// <summary>BOSS 身高（m）：森林松树高约 9~13m（均值 11m），取一半。</summary>
+    public const float BossHeight = 5.5f;
+
     static readonly TypeStats[] TypeInfo =
     {
         new TypeStats(1.00f, 1.00f, 1.00f),   // 普通僵尸：基准，1.70m
         new TypeStats(1.70f, 0.85f, 1.22f),   // 大型僵尸：厚血慢速、高壮（约 2.07m）
         new TypeStats(0.70f, 1.35f, 0.86f),   // 小型灵活僵尸：脆但快、瘦小（约 1.46m）
+        new TypeStats(1.00f, 0.60f, BossHeight / 1.70f),  // BOSS：血量由波次给定、移动缓慢、约 5.5m
     };
 
+    const int TypeCount = 4;
     const float ModelHeight = 1.9f;          // 模型原始身高（m），按 targetHeight 归一化缩放
     static readonly Color[] TypeTint =
     {
         Color.white,                          // 普通僵尸：原色
         new Color(0.95f, 0.88f, 0.80f),       // 大型僵尸：略偏暗暖
         new Color(0.90f, 0.98f, 0.88f),       // 小型灵活僵尸：略偏浅绿
+        new Color(0.88f, 1.00f, 0.92f),       // BOSS：略偏青绿，突出胸口发光心核
     };
 
     static readonly string[] TypeModelPath =
@@ -92,14 +99,16 @@ public class Zombie : MonoBehaviour
         "Zombie/zombie_low_new",
         "Zombie/zombie_big",
         "Zombie/zombie_small",
+        "Boss/boss",
     };
 
-    /// <summary>每种僵尸的专属 2048 原始 diffuse 贴图（不再减面，保留脸部细节）。</summary>
+    /// <summary>每种僵尸的专属 diffuse 贴图（不再减面，保留脸部细节）。</summary>
     static readonly string[] TypeTexturePath =
     {
         "Zombie/zombie_new_albedo",      // 普通（警长）
         "Zombie/zombie_big_albedo",      // 大型（背心壮汉）
         "Zombie/zombie_small_albedo",    // 小型（夹克瘦子）
+        "Boss/boss_albedo",              // BOSS（树妖巨人）
     };
     static Texture2D[] _typeTextures;
     static GameObject[] _typeModelPrefabs;
@@ -192,17 +201,18 @@ public class Zombie : MonoBehaviour
     {
         if (_modelChecked) return;
         _modelChecked = true;
-        _typeModelPrefabs = new GameObject[3];
-        for (int i = 0; i < 3; i++)
+        _typeModelPrefabs = new GameObject[TypeCount];
+        for (int i = 0; i < TypeCount; i++)
         {
             _typeModelPrefabs[i] = Resources.Load<GameObject>(TypeModelPath[i]);
             if (_typeModelPrefabs[i] == null)
                 Debug.LogWarning("[Zombie] model not found at Resources/" + TypeModelPath[i]);
         }
-        // 某类型模型缺失时用普通僵尸模型顶替
+        // 某类型模型缺失时用普通僵尸模型顶替（BOSS 缺失时退回大型僵尸，体型更接近）
         if (_typeModelPrefabs[0] != null)
         {
-            for (int i = 1; i < 3; i++)
+            if (_typeModelPrefabs[3] == null) _typeModelPrefabs[3] = _typeModelPrefabs[1];
+            for (int i = 1; i < TypeCount; i++)
                 if (_typeModelPrefabs[i] == null) _typeModelPrefabs[i] = _typeModelPrefabs[0];
         }
         else
@@ -217,8 +227,8 @@ public class Zombie : MonoBehaviour
     {
         if (_typeMeshes == null)
         {
-            _typeMeshes = new Mesh[3];
-            _typeRigs = new ZombieRig.RigParams[3];
+            _typeMeshes = new Mesh[TypeCount];
+            _typeRigs = new ZombieRig.RigParams[TypeCount];
         }
         if (_typeMeshes[ti] != null) return _typeMeshes[ti];
         if (_typeModelPrefabs == null || _typeModelPrefabs[ti] == null) return null;
@@ -228,14 +238,14 @@ public class Zombie : MonoBehaviour
         return _typeMeshes[ti];
     }
 
-    /// <summary>按类型取材质：共用漫反射贴图 + 程序化步态着色器，用 color 微调色调区分三种僵尸。</summary>
+    /// <summary>按类型取材质：专属漫反射贴图 + 程序化步态着色器，用 color 微调色调区分各类型。</summary>
     static Material TypeMaterial(ZombieType type)
     {
-        int i = Mathf.Clamp((int)type, 0, 2);
-        if (_typeMats == null) _typeMats = new Material[3];
+        int i = Mathf.Clamp((int)type, 0, TypeCount - 1);
+        if (_typeMats == null) _typeMats = new Material[TypeCount];
         if (_typeMats[i] != null) return _typeMats[i];
 
-        if (_typeTextures == null) _typeTextures = new Texture2D[3];
+        if (_typeTextures == null) _typeTextures = new Texture2D[TypeCount];
         var tex = _typeTextures[i];
         if (tex == null)
         {
@@ -281,7 +291,7 @@ public class Zombie : MonoBehaviour
     bool BuildModelVisual(ZombieType type)
     {
         EnsureModel();
-        int ti = Mathf.Clamp((int)type, 0, 2);
+        int ti = Mathf.Clamp((int)type, 0, TypeCount - 1);
         var prefab = _typeModelPrefabs != null ? _typeModelPrefabs[ti] : null;
         if (prefab != null)
         {
@@ -662,10 +672,14 @@ public class Zombie : MonoBehaviour
         AnimateWalk(moveDir.sqrMagnitude > 0.001f, actualSpeed);
 
         _attackTimer -= Time.deltaTime;
-        if (dist < 1.35f && _attackTimer <= 0f)
+        // BOSS 手臂长、动作慢：攻击距离与伤害都放大，其余沿用僵尸逻辑
+        bool boss = Type == ZombieType.Boss;
+        float reach = boss ? 2.9f : 1.35f;
+        if (dist < reach && _attackTimer <= 0f)
         {
-            _attackTimer = 1.2f / ZombieBuffs.AttackRateMul;   // 狂乱：攻速 +30% → 间隔变短
-            if (Game != null) Game.DamagePlayer(Mathf.RoundToInt(10f * ZombieBuffs.DamageMul), this);
+            _attackTimer = (boss ? 1.6f : 1.2f) / ZombieBuffs.AttackRateMul;   // 狂乱：攻速 +30% → 间隔变短
+            int dmg = Mathf.RoundToInt((boss ? 24f : 10f) * ZombieBuffs.DamageMul);
+            if (Game != null) Game.DamagePlayer(dmg, this);
         }
 
         if (_flashTimer > 0f)
@@ -828,7 +842,9 @@ public class Zombie : MonoBehaviour
     public void TakeBurnDamage(float damage)
     {
         if (IsDead) return;
+        float dealt = Mathf.Min(damage, _health);
         _health -= damage;
+        if (Game != null) Game.OnDamageDealt(dealt, this);
         if (_health <= 0f) Die();
     }
 
@@ -836,6 +852,8 @@ public class Zombie : MonoBehaviour
     {
         if (IsDead) return;
         if (!fromNetwork) CoopBridge.ReportHit(this, damage, headshot, hitPoint);
+        // BOSS 关按实际造成的伤害算积分（溢出部分不计），交给 Manager 统一结算
+        float dealt = Mathf.Min(damage, _health);
         _health -= damage;
         _flashTimer = 0.08f;
         GameSfx.PlayZombieHit(headshot);
@@ -845,7 +863,11 @@ public class Zombie : MonoBehaviour
             foreach (var r in _renderers)
                 if (r != null) r.sharedMaterials = FlashBuffer(r.sharedMaterials.Length);
         }
-        if (Game != null) Game.OnZombieHit(this, headshot, hitPoint);
+        if (Game != null)
+        {
+            Game.OnZombieHit(this, headshot, hitPoint);
+            Game.OnDamageDealt(dealt, this);
+        }
         if (_health <= 0f) Die();
     }
 
@@ -860,6 +882,14 @@ public class Zombie : MonoBehaviour
         if (_bodyCol != null) _bodyCol.enabled = false;
         if (_headCol != null) _headCol.enabled = false;
         if (!NetworkGhost) CoopBridge.ReportDeath(this);
+        // BOSS 倒下时给一次大范围爆裂表现（小僵尸沿用原逻辑）
+        if (Type == ZombieType.Boss && !NetworkGhost)
+        {
+            CombatFX.Explosion(ChestWorld, 2.2f, CombatFX.MeteorColor);
+            CombatFX.ShockRing(transform.position + Vector3.up * 0.12f, 4.5f,
+                               CombatFX.ExplosionColor, 0.16f, 0.55f);
+            GameSfx.PlayExplosion();
+        }
         if (Game != null) Game.OnZombieKilled(this);
     }
 

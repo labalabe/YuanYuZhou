@@ -14,7 +14,7 @@ public class StartupMenu : MonoBehaviour
     public Transform Head;
     public Transform LeftHand;
     public Transform RightHand;
-    /// <summary>参数："solo" 或 "coop"（联机已成功进房）。</summary>
+    /// <summary>参数："solo" / "coop"（联机已成功进房） / "boss"（隐藏关卡）。</summary>
     public Action<string> OnDone;
 
     enum Page { Mode, Coop, Code, Waiting, Failed }
@@ -152,9 +152,11 @@ public class StartupMenu : MonoBehaviour
                 AddRange(new[]
                 {
                     new Item { Key="solo", Name="单人模式", Desc="独自进入森林\n离线也能玩",
-                        Accent=Green, LocalPos=new Vector3(-0.215f,-0.005f,0f), Size=new Vector2(0.36f,0.42f) },
+                        Accent=Green, LocalPos=new Vector3(-0.305f,-0.005f,0f), Size=new Vector2(0.28f,0.40f) },
                     new Item { Key="coop", Name="联机房间", Desc="与队友合作\n最多 4 人同场",
-                        Accent=Purple, LocalPos=new Vector3(0.215f,-0.005f,0f), Size=new Vector2(0.36f,0.42f) },
+                        Accent=Purple, LocalPos=new Vector3(0f,-0.005f,0f), Size=new Vector2(0.28f,0.40f) },
+                    new Item { Key="boss", Name="隐藏关卡", Desc="双生 BOSS\n伤害即积分",
+                        Accent=new Color(0.68f,0.42f,0.95f), LocalPos=new Vector3(0.305f,-0.005f,0f), Size=new Vector2(0.28f,0.40f) },
                 });
                 break;
 
@@ -263,13 +265,16 @@ public class StartupMenu : MonoBehaviour
         cm.color = new Color(0.065f, 0.07f, 0.11f);
         face.GetComponent<Renderer>().sharedMaterial = cm;
 
-        // 矮卡（数字键 / 返回）名称居中；高卡名称靠上、下方留描述
+        // 矮卡（数字键 / 返回）名称居中；高卡名称靠上、下方留描述。
+        // 模式页三张窄卡用略小的字号，避免四字标题顶出边框。
         bool small = it.Size.y < 0.12f;
+        bool narrow = it.Size.x < 0.30f;
         MakeCardText(root.transform, new Vector3(0f, small ? 0f : 0.045f, -0.004f),
-            it.Name, small ? 0.0050f : 0.0060f, 64, Color.white, FontStyle.Bold);
+            it.Name, small ? 0.0050f : narrow ? 0.0052f : 0.0060f, 64, Color.white, FontStyle.Bold);
         if (!string.IsNullOrEmpty(it.Desc))
             MakeCardText(root.transform, new Vector3(0f, -0.065f, -0.004f),
-                it.Desc, 0.0043f, 48, new Color(0.74f, 0.78f, 0.86f), FontStyle.Normal);
+                it.Desc, narrow ? 0.0042f : 0.0043f, 48,
+                new Color(0.74f, 0.78f, 0.86f), FontStyle.Normal);
 
         var box = root.AddComponent<BoxCollider>();
         box.size = new Vector3(it.Size.x, it.Size.y, 0.03f);
@@ -490,6 +495,10 @@ public class StartupMenu : MonoBehaviour
                 break;
             case "coop":
                 Show(Page.Coop);
+                break;
+            case "boss":
+                CoopClient.DisableCoop();
+                Finish("boss");
                 break;
             case "back":
                 Show(_screen == Page.Code ? Page.Coop : Page.Mode);

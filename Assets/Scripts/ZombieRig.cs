@@ -23,9 +23,9 @@ public static class ZombieRig
     const float ArmBottomU0 = 0.275f;   // 手垂到约 0.33H；低于此高度只可能是脚，防止脚被误当手臂
     const float ArmBottomU1 = 0.335f;
 
-    // 各类型模型躯干与手臂之间的 |x| 空隙（局部坐标，米）：Ranger / Lumberjack / Hiker
-    static readonly float[] ArmInnerX = { 0.225f, 0.300f, 0.215f };
-    static readonly float[] ArmOuterX = { 0.290f, 0.370f, 0.265f };
+    // 各类型模型躯干与手臂之间的 |x| 空隙（局部坐标，米）：Ranger / Lumberjack / Hiker / Boss
+    static readonly float[] ArmInnerX = { 0.225f, 0.300f, 0.215f, 0.300f };
+    static readonly float[] ArmOuterX = { 0.290f, 0.370f, 0.265f, 0.400f };
 
     static float SStep(float a, float b, float x)
     {
@@ -48,7 +48,7 @@ public static class ZombieRig
             if (y > maxY) maxY = y;
         }
         float h = Mathf.Max(0.01f, maxY - minY);
-        int ti = Mathf.Clamp(typeIndex, 0, 2);
+        int ti = Mathf.Clamp(typeIndex, 0, ArmInnerX.Length - 1);
         float armInner = ArmInnerX[ti];
         float armOuter = ArmOuterX[ti];
 
