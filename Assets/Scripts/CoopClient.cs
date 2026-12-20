@@ -8,7 +8,7 @@ using UnityEngine;
 
 /// <summary>
 /// 实时合作联机客户端（原生 WebSocket，服务端见 Server/coop）。
-/// 登录后端拿到 JWT 后自动 quick-match 组房：所有戴头显的玩家会进入同一个房间，
+/// 由启动界面选择「联机房间」并调用 EnableCoop 后才连接（单人模式绝不自动匹配）；
 /// 房间创建者为主机，负责僵尸生成 / 波次推进 / 伤害结算，其他玩家同步显示。
 /// 离线或后端不可达时全部静默降级为单机，不阻塞原玩法。
 /// </summary>
@@ -124,6 +124,45 @@ public class CoopClient : MonoBehaviour
     public static int MemberCount { get { return Instance != null ? Instance._members : 0; } }
     public static long LocalId { get { return Instance != null ? Instance._id : 0; } }
 
+    /// <summary>启动界面选了联机才允许连接（默认关闭，避免单人模式被自动 quick-match 拉进房间）。</summary>
+    public static bool CoopEnabled
+    {
+        get { return Instance != null && Instance._coopEnabled; }
+    }
+
+    /// <summary>已成功进入房间（welcome/room 到达，room code 非空）。</summary>
+    public static bool InRoom { get { return Connected && !string.IsNullOrEmpty(RoomCode); } }
+
+    /// <summary>最近一条服务端错误 / 连接失败原因，供启动界面提示；成功后清空。</summary>
+    public static string LastError { get { return Instance != null ? Instance._lastError : ""; } }
+
+    /// <summary>
+    /// 启动界面选定联机后调用。mode 取值：
+    /// "quick"（快速匹配） / "create"（创建房间） / "join:1234"（房间码加入）。
+    /// </summary>
+    public static void EnableCoop(string mode)
+    {
+        if (Instance == null) return;
+        Instance._coopEnabled = true;
+        Instance._pendingJoin = string.IsNullOrEmpty(mode) ? "quick" : mode;
+        Instance._lastError = "";
+        // 房间码写错时连接并没有断，重试只需重发 join 指令；否则立刻发起新连接。
+        if (Instance._ready && Instance._ws != null && Instance._ws.State == WebSocketState.Open)
+            Instance.SendRaw(JoinMessage(Instance._pendingJoin));
+        else
+            Instance._nextTry = Time.realtimeSinceStartup;
+    }
+
+    /// <summary>回到单人 / 退出房间。</summary>
+    public static void DisableCoop()
+    {
+        if (Instance == null) return;
+        Instance._coopEnabled = false;
+        Instance._pendingJoin = "";
+        Instance._lastError = "";
+        Instance.Disconnect();
+    }
+
     /// <summary>给 HUD 显示的一行状态；未联机时为空串。</summary>
     public static string StatusLine
     {
@@ -153,6 +192,9 @@ public class CoopClient : MonoBehaviour
     float _nextState;
     string _tokenUsed = "";
     bool _connecting;
+    bool _coopEnabled;      // 启动界面选择联机后才置 true
+    string _pendingJoin = "";   // 连接建立后要发的建房/加入指令（"quick"/"create"/"join:xxxx"）
+    string _lastError = "";
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Bootstrap()
@@ -185,9 +227,17 @@ public class CoopClient : MonoBehaviour
         if (Application.isPlaying && UnityEngine.Input.GetKeyDown(KeyCode.J)) QuickMatch();
         if (Application.isPlaying && UnityEngine.Input.GetKeyDown(KeyCode.L)) Leave();
 
+        // 单人模式绝不连接 WebSocket；从联机切回单人时立即断开。
+        if (!_coopEnabled)
+        {
+            if (_ready || _connecting) Disconnect();
+            return;
+        }
+
         if (!BackendClient.Online)
         {
             if (_ready) Disconnect();
+            _lastError = "后端未连接，联机不可用";
             return;
         }
 
@@ -211,6 +261,7 @@ public class CoopClient : MonoBehaviour
         if (string.IsNullOrEmpty(token))
         {
             _connecting = false;
+            _lastError = "设备未登录，联机不可用";
             yield break;
         }
 
@@ -226,6 +277,7 @@ public class CoopClient : MonoBehaviour
         if (task.IsFaulted || task.IsCanceled || ws.State != WebSocketState.Open)
         {
             _connecting = false;
+            _lastError = "联机服务连接失败";
             try { ws.Dispose(); } catch { }
             yield break;
         }
@@ -238,8 +290,21 @@ public class CoopClient : MonoBehaviour
         var capture = _ws;
         _recvThread = new Thread(() => ReceiveLoop(capture)) { IsBackground = true, Name = "CoopRecv" };
         _recvThread.Start();
-        SendRaw("{\"t\":\"quick\"}");
-        Debug.Log("[Coop] WebSocket 已连接，等待房间分配");
+        _lastError = "";
+        SendRaw(JoinMessage(_pendingJoin));
+        Debug.Log("[Coop] WebSocket 已连接，指令=" + _pendingJoin);
+    }
+
+    static string JoinMessage(string mode)
+    {
+        if (string.IsNullOrEmpty(mode)) return "{\"t\":\"quick\"}";
+        if (mode.StartsWith("join:"))
+        {
+            string code = mode.Substring("join:".Length).Replace("\"", "");
+            return "{\"t\":\"join\",\"room\":\"" + code + "\"}";
+        }
+        if (mode == "create") return "{\"t\":\"create\"}";
+        return "{\"t\":\"quick\"}";
     }
 
     void ReceiveLoop(WebSocket ws)
@@ -261,6 +326,7 @@ public class CoopClient : MonoBehaviour
     void Disconnect()
     {
         _ready = false;
+        _connecting = false;
         _host = false;
         _room = "";
         _members = 0;
@@ -294,6 +360,7 @@ public class CoopClient : MonoBehaviour
                         _host = w.host;
                         _room = w.room ?? "";
                         _members = 1;
+                        if (!string.IsNullOrEmpty(_room)) _lastError = "";
                         if (w.peers != null)
                             foreach (var peer in w.peers)
                                 CoopAvatars.Set(peer.id, peer.name, peer.Left, peer.Right, peer.Head);
@@ -340,7 +407,11 @@ public class CoopClient : MonoBehaviour
                 case "error":
                     {
                         var err = FromJson<ErrInfo>(msg);
-                        if (err != null) Debug.LogWarning("[Coop] " + err.msg);
+                        if (err != null)
+                        {
+                            _lastError = err.msg ?? "联机失败";
+                            Debug.LogWarning("[Coop] " + err.msg);
+                        }
                         break;
                     }
             }
@@ -366,7 +437,19 @@ public class CoopClient : MonoBehaviour
 
     public static void CreateRoom() { if (Instance != null) Instance.SendRaw("{\"t\":\"create\"}"); }
     public static void QuickMatch() { if (Instance != null) Instance.SendRaw("{\"t\":\"quick\"}"); }
-    public static void Leave() { if (Instance != null) Instance.SendRaw("{\"t\":\"leave\"}"); }
+    public static void JoinRoom(string code)
+    {
+        if (Instance == null || string.IsNullOrEmpty(code)) return;
+        Instance.SendRaw(JoinMessage("join:" + code));
+    }
+    public static void Leave()
+    {
+        if (Instance == null) return;
+        Instance.SendRaw("{\"t\":\"leave\"}");
+        Instance._room = "";
+        Instance._members = 0;
+        Instance._lastError = "";
+    }
 
     public static void SendState(State s)
     {

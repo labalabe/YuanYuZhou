@@ -78,6 +78,8 @@ public class ZombieGameManager : MonoBehaviour
     float _meteorTimer;      // 天火陨石计时
     float _novaCd;           // 冰霜新星触发冷却
     BackpackUI _backpack;
+    StartupMenu _startup;    // 刚进入游戏时的模式选择界面
+    bool _startupDone;       // 选完模式才允许开局（也挡住 A 键重开的误触）
     string _restNote;        // 本阶段选了「休整」时，进层横幅附带的回血提示
 
     /// <summary>休整回复的最大生命比例（每个阶段营地都可选一次休整）。</summary>
@@ -181,6 +183,29 @@ public class ZombieGameManager : MonoBehaviour
 
         BuildHud();
         BackendClient.OnRunResult += OnRemoteResult;
+
+        // 刚进入游戏先显示登录 / 模式选择界面；选完才开局。
+        // 界面期间关掉武器和 HUD，避免扣扳机就开枪、以及未完成初始化的 0/0 生命显示。
+        SetWeaponActive(_sword, false);
+        SetWeaponActive(_rifle, false);
+        _hud.gameObject.SetActive(false);
+        _banner.gameObject.SetActive(false);
+
+        var menu = new GameObject("StartupMenu");
+        _startup = menu.AddComponent<StartupMenu>();
+        _startup.Head = _rig.Camera.transform;
+        _startup.LeftHand = _rig.LeftController;
+        _startup.RightHand = _rig.RightController;
+        _startup.OnDone = OnStartupDone;
+    }
+
+    void OnStartupDone(string mode)
+    {
+        _startupDone = true;
+        _hud.gameObject.SetActive(true);
+        _banner.gameObject.SetActive(true);
+        if (mode == "coop")
+            _banner.text = "联机房间 " + CoopClient.RoomCode + "\n选择开局配置";
         StartRun();
     }
 
@@ -520,6 +545,9 @@ public class ZombieGameManager : MonoBehaviour
         // 于是卡牌选完就没有回调。这里每帧兜底重绑（真机无域重载，重绑也无副作用）。
         if (_choiceUI != null && _choiceUI.OnOptionPicked == null)
             _choiceUI.OnOptionPicked = OnChoicePicked;
+        // 启动界面回调同样是委托，编辑器热重载会丢，每帧兜底重绑
+        if (_startup != null && _startup.OnDone == null)
+            _startup.OnDone = OnStartupDone;
 
         // 狂怒词条读这里：血量比例每帧同步，武器不需要持有 GameManager 引用。
         Perks.PlayerHpRatio = _maxHealth > 0f ? Mathf.Clamp01(_health / _maxHealth) : 1f;
@@ -580,7 +608,7 @@ public class ZombieGameManager : MonoBehaviour
         UpdateHud();
 
         if (_hpAlert > 0f) _hpAlert -= Time.deltaTime;
-        if (!_runActive && AnyButtonPressed())
+        if (_startupDone && !_runActive && AnyButtonPressed())
             StartRun();
     }
 

@@ -12,6 +12,9 @@ Shader "ZombieForest/FPVBodyClip"
     SubShader
     {
         Tags { "RenderType"="Opaque" "Queue"="Geometry" }
+        // 相机就站在身体内部（胸口以上已裁掉），必须双面渲染，
+        // 否则背面剔除会让人低头时看到破面/空洞。
+        Cull Off
         LOD 200
         CGPROGRAM
         #pragma surface surf Standard vertex:vert fullforwardshadows

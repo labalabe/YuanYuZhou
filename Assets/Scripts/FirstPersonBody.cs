@@ -15,8 +15,9 @@ public class FirstPersonBody : MonoBehaviour
     // 第一人称身体保持原始尺寸：脚底贴地时胸口(1.52m)正好在眼高(1.6m)下方，
     // 低头即可看到躯干与腿；不需要按队友身高缩放。
     const float ModelScale = 1f;
-    // 用 shader 逐片元裁掉胸口以上（避免改几何产生破面）。
-    const float ClipY = 1.35f;
+    // 用 shader 逐片元裁掉上胸以上（避免改几何产生破面）。
+    // 留到 1.15m，与 1.6m 眼高相距 0.45m，低头时胸口不会贴脸糊满视野。
+    const float ClipY = 1.15f;
     // 低头超过该角度才显示身体，平视时隐藏，避免挡视野。
     const float ShowPitch = 18f;
 
@@ -36,9 +37,10 @@ public class FirstPersonBody : MonoBehaviour
 
         var model = (Transform)Instantiate(prefab.transform, transform, false);
         model.name = "Body";
-        // 身体前移 0.9m，让相机从斜上方外部看到自己的躯干和腿；
-        // 若相机站在模型内部，背面被剔除会看到破面。root 已贴地，模型从脚底起。
-        model.localPosition = new Vector3(0f, 0f, 0.62f);
+        // 身体贴合自身：脚底在头显正下方略前，低头看到的是「自己的」躯干和腿，
+        // 而不是飘在身前 0.6m 像另一个人。FPVBodyClip 已双面渲染，相机站在模型内部也不会破面。
+        // 0.18m 的轻微前移让胸口落在视线前方，避免裁剪面贴着近裁剪面切出空洞。
+        model.localPosition = new Vector3(0f, 0f, 0.18f);
         model.localRotation = Quaternion.identity;
         model.localScale = Vector3.one * ModelScale;
         _body = model;

@@ -21,6 +21,8 @@ public class ShooterRig : MonoBehaviour
     public float eyeHeight = 1.6f;
 
     [Header("Controller Model")]
+    [Tooltip("用程序化玩家手模（握枪/握刀姿）替代 XR 手柄外壳")]
+    public bool useHandModels = true;
     [Tooltip("模型缩放。手柄模型原始尺寸约 5x11x8cm，通常保持 1")]
     public float controllerModelScale = 1f;
     [Tooltip("模型相对手柄坐标系的旋转。控制器 -Z 为指向方向；(0,0,0) 时摇杆面朝上")]
@@ -77,18 +79,31 @@ public class ShooterRig : MonoBehaviour
         Body.stepOffset = 0.3f;
 
         LeftController = CreateController("Left Controller", XRNode.LeftHand,
-            new Vector3(-0.26f, -0.38f, 0.34f), new Color(0.2f, 0.8f, 1f), "Hands/XRControllerLeft");
+            new Vector3(-0.26f, -0.38f, 0.34f), new Color(0.2f, 0.8f, 1f), "Hands/XRControllerLeft", true);
         RightController = CreateController("Right Controller", XRNode.RightHand,
-            new Vector3(0.26f, -0.38f, 0.34f), new Color(1f, 0.45f, 0.2f), "Hands/XRControllerRight");
+            new Vector3(0.26f, -0.38f, 0.34f), new Color(1f, 0.45f, 0.2f), "Hands/XRControllerRight", false);
     }
 
-    Transform CreateController(string name, XRNode node, Vector3 fallbackPos, Color color, string modelPath)
+    Transform CreateController(string name, XRNode node, Vector3 fallbackPos, Color color, string modelPath, bool left)
     {
         var go = new GameObject(name);
         // Controllers live under the same offset as the camera (standard XR rig),
         // so Device/Floor tracking-origin differences are handled in one place.
         go.transform.SetParent(_offset, false);
         go.transform.localPosition = fallbackPos;
+
+        // 玩家手模：掌心对准枪柄 / 刀柄（武器 root 在 z=0.12~0.16）。
+        // 原来的 XR 手柄外壳不再显示，避免与手模重叠。
+        if (useHandModels && !hideControllerModel)
+        {
+            // gripZ/gripY = 握把中心在控制器坐标系里的位置。
+            // 右手枪：Rifle root(0,-0.02,0.16) + 握把(0,-0.075,0.02) = (0,-0.095,0.18)
+            // 左手刀：Sword root(0,0,0.12)，握把就在 root 原点附近
+            PlayerHands.Build(go.transform, left,
+                left ? 0.12f : 0.18f,
+                left ? 0f : -0.095f);
+            return go.transform;
+        }
 
         var prefab = string.IsNullOrEmpty(modelPath) || hideControllerModel
             ? null
