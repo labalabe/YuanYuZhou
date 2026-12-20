@@ -8,6 +8,7 @@ public class ZombieSpawner : MonoBehaviour
 {
     public ZombieGameManager Game;
     public Transform Player;
+    public Transform View;          // 当前视角（相机），刷怪方向以它为准；为空则退回 Player.forward
     public int AliveCount { get; private set; }
     public int SpawnedThisWave { get; private set; }
 
@@ -144,13 +145,28 @@ public class ZombieSpawner : MonoBehaviour
         return z;
     }
 
+    /// <summary>前五关刷怪：以当前视角为中心，绝大多数落在前方视野扇形内，背后只留少量。</summary>
+    const float FrontSpawnRatio = 0.86f;   // 86% 在前方视野扇形，14% 落在侧后方（保留一点背后压力）
+    const float FrontConeDeg = 65f;        // 前方扇形半角 ±65°
+    const float SideConeDeg = 120f;        // 侧后方允许到 ±120°（正后方 ±180° 不刷）
+
     Vector3 FindSpawnPoint()
     {
         Vector3 origin = Player != null ? Player.position : Vector3.zero;
+        // 视角水平朝向：优先相机（玩家真正看向哪里），没有就退回 rig forward
+        Vector3 fwd = View != null ? View.forward : (Player != null ? Player.forward : Vector3.forward);
+        fwd.y = 0f;
+        if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.forward;
+        fwd.Normalize();
+        float baseAngle = Mathf.Atan2(fwd.z, fwd.x);
+
         // 扩大后的森林（±44m）：在 12~20m 外找空地；玩家靠近边界时多试几次
-        for (int attempt = 0; attempt < 16; attempt++)
+        for (int attempt = 0; attempt < 20; attempt++)
         {
-            float angle = Random.Range(0f, Mathf.PI * 2f);
+            bool front = Random.value < FrontSpawnRatio;
+            float halfCone = front ? FrontConeDeg : SideConeDeg;
+            float deg = Random.Range(-halfCone, halfCone);
+            float angle = baseAngle + deg * Mathf.Deg2Rad;
             float dist = Random.Range(12f, 20f);
             float x = origin.x + Mathf.Cos(angle) * dist;
             float z = origin.z + Mathf.Sin(angle) * dist;
@@ -159,16 +175,16 @@ public class ZombieSpawner : MonoBehaviour
                 Mathf.Abs(p.z) > ForestBuilder.MoveLimit) continue;
             if (!ForestBuilder.IsBlocked(p)) return p;
         }
-        // 兜底：往场地中心方向偏移，避免掉出边界或刷在玩家脸上
-        float sx = origin.x + 12f, sz = origin.z + 12f;
-        if (Mathf.Abs(sx) > ForestBuilder.MoveLimit || Mathf.Abs(sz) > ForestBuilder.MoveLimit)
+        // 兜底：贴着视角正前方 13m 找一块场内空地，避免掉出边界或刷在玩家脸上
+        for (int d = 0; d < 8; d++)
         {
-            sx = origin.x - 12f;
-            sz = origin.z - 12f;
+            float dist = 12f + d * 0.8f;
+            float x = Mathf.Clamp(origin.x + fwd.x * dist, -ForestBuilder.MoveLimit, ForestBuilder.MoveLimit);
+            float z = Mathf.Clamp(origin.z + fwd.z * dist, -ForestBuilder.MoveLimit, ForestBuilder.MoveLimit);
+            var p = new Vector3(x, ForestBuilder.TerrainHeight(x, z), z);
+            if (!ForestBuilder.IsBlocked(p)) return p;
         }
-        sx = Mathf.Clamp(sx, -ForestBuilder.MoveLimit, ForestBuilder.MoveLimit);
-        sz = Mathf.Clamp(sz, -ForestBuilder.MoveLimit, ForestBuilder.MoveLimit);
-        return new Vector3(sx, ForestBuilder.TerrainHeight(sx, sz), sz);
+        return new Vector3(origin.x + fwd.x * 12f, ForestBuilder.TerrainHeight(origin.x, origin.z), origin.z + fwd.z * 12f);
     }
 
     public void NotifyKilled()

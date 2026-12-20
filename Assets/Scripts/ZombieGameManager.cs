@@ -191,6 +191,7 @@ public class ZombieGameManager : MonoBehaviour
         _spawner = gameObject.AddComponent<ZombieSpawner>();
         _spawner.Game = this;
         _spawner.Player = _rig.transform;
+        _spawner.View = _rig.Camera.transform;   // 刷怪方向跟随玩家当前看向哪里
 
         // 两把武器只创建一次，靠 SetActive 切换配置
         _sword = _rig.LeftController.gameObject.AddComponent<SwordWeapon>();
@@ -730,9 +731,18 @@ public class ZombieGameManager : MonoBehaviour
         if (_novaCd > 0f) _novaCd -= Time.deltaTime;
 
         UpdateHud();
-        // 血量条只在隐藏关显示，满值 = 两只 BOSS 的总血量（×10 后）
-        if (_bossBar != null && _bossBar.gameObject.activeSelf)
-            _bossBar.Set(BossHealthRemaining, BossTotalHealth);
+        // 血量条「只」在隐藏关 BOSS 战期间显示，其它任何情况（普通层、营地、选牌、
+        // 结算、启动菜单、联机队友尚未收到 boss 事件）一律强制隐藏。
+        // 用每帧状态驱动，避免热重载/引用重建后残留的 SetActive(true) 让血条乱显示。
+        if (_bossBar != null)
+        {
+            bool showBossBar = _runActive && _bossRun && _phase == Phase.Combat;
+            if (_bossBar.gameObject.activeSelf != showBossBar)
+                _bossBar.gameObject.SetActive(showBossBar);
+            // 满值 = 两只 BOSS 的总血量（普通基准 ×60 ×2）
+            if (showBossBar)
+                _bossBar.Set(BossHealthRemaining, BossTotalHealth);
+        }
 
         if (_hpAlert > 0f) _hpAlert -= Time.deltaTime;
         if (_startupDone && !_runActive && AnyButtonPressed())
