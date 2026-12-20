@@ -6,6 +6,7 @@ using UnityEngine.XR;
 /// <summary>
 /// 刚进入游戏时的登录 / 模式选择界面（世界空间面板，柔和跟随头部朝向）。
 /// 层级：单人 / 联机房间 → 快速匹配 · 创建房间 · 输入房间码 → 等待进房 → 开局。
+/// 隐藏关卡不再从菜单进入：局内队伍平均血量 > 80% 时自动开启。
 /// 交互复用营地选牌的同一套输入：手柄射线 + 扳机 / A·X，编辑器下鼠标点击。
 /// 只有完成选择才回调 OnDone，ZombieGameManager 收到后才 StartRun()。
 /// </summary>
@@ -14,7 +15,7 @@ public class StartupMenu : MonoBehaviour
     public Transform Head;
     public Transform LeftHand;
     public Transform RightHand;
-    /// <summary>参数："solo" / "coop"（联机已成功进房） / "boss"（隐藏关卡）。</summary>
+    /// <summary>参数："solo" / "coop"（联机已成功进房）。</summary>
     public Action<string> OnDone;
 
     enum Page { Mode, Coop, Code, Waiting, Failed }
@@ -152,11 +153,9 @@ public class StartupMenu : MonoBehaviour
                 AddRange(new[]
                 {
                     new Item { Key="solo", Name="单人模式", Desc="独自进入森林\n离线也能玩",
-                        Accent=Green, LocalPos=new Vector3(-0.305f,-0.005f,0f), Size=new Vector2(0.28f,0.40f) },
+                        Accent=Green, LocalPos=new Vector3(-0.20f,-0.005f,0f), Size=new Vector2(0.36f,0.40f) },
                     new Item { Key="coop", Name="联机房间", Desc="与队友合作\n最多 4 人同场",
-                        Accent=Purple, LocalPos=new Vector3(0f,-0.005f,0f), Size=new Vector2(0.28f,0.40f) },
-                    new Item { Key="boss", Name="隐藏关卡", Desc="双生 BOSS\n伤害即积分",
-                        Accent=new Color(0.68f,0.42f,0.95f), LocalPos=new Vector3(0.305f,-0.005f,0f), Size=new Vector2(0.28f,0.40f) },
+                        Accent=Purple, LocalPos=new Vector3(0.20f,-0.005f,0f), Size=new Vector2(0.36f,0.40f) },
                 });
                 break;
 
@@ -266,7 +265,7 @@ public class StartupMenu : MonoBehaviour
         face.GetComponent<Renderer>().sharedMaterial = cm;
 
         // 矮卡（数字键 / 返回）名称居中；高卡名称靠上、下方留描述。
-        // 模式页三张窄卡用略小的字号，避免四字标题顶出边框。
+        // 窄卡（房间码页等）用略小的字号，避免四字标题顶出边框。
         bool small = it.Size.y < 0.12f;
         bool narrow = it.Size.x < 0.30f;
         MakeCardText(root.transform, new Vector3(0f, small ? 0f : 0.045f, -0.004f),
@@ -495,10 +494,6 @@ public class StartupMenu : MonoBehaviour
                 break;
             case "coop":
                 Show(Page.Coop);
-                break;
-            case "boss":
-                CoopClient.DisableCoop();
-                Finish("boss");
                 break;
             case "back":
                 Show(_screen == Page.Code ? Page.Coop : Page.Mode);

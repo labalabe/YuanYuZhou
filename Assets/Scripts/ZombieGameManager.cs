@@ -78,6 +78,7 @@ public class ZombieGameManager : MonoBehaviour
     float _meteorTimer;      // 天火陨石计时
     float _novaCd;           // 冰霜新星触发冷却
     BackpackUI _backpack;
+    TeamHealthBar _healthBar;   // 队伍平均血量条 + 80% 隐藏关卡门槛刻度
     StartupMenu _startup;    // 刚进入游戏时的模式选择界面
     bool _startupDone;       // 选完模式才允许开局（也挡住 A 键重开的误触）
     string _restNote;        // 本阶段选了「休整」时，进层横幅附带的回血提示
@@ -87,7 +88,10 @@ public class ZombieGameManager : MonoBehaviour
     public const float BossHealthMul = 6f;
     /// <summary>隐藏关卡每点伤害折算的积分。</summary>
     public const float BossScorePerDamage = 1f;
-    bool _bossRun;           // 本局是否是隐藏关卡
+    /// <summary>隐藏关卡开启门槛：队伍平均血量比例必须严格大于 80%。</summary>
+    public const float BossHealthGate = 0.80f;
+    bool _bossRun;           // 本局是否已进入隐藏关卡（由清场时的队伍平均血量触发）
+    string _bossNote;        // 开启隐藏关卡时横幅附带的一行提示
     float _bossDamage;       // 对两只 BOSS 造成的累计伤害（用来算积分）
     public bool IsBossRun { get { return _bossRun; } }
     public float BossDamage { get { return _bossDamage; } }
@@ -105,6 +109,10 @@ public class ZombieGameManager : MonoBehaviour
     public int Score { get { return _score; } }
     public int Kills { get { return _kills; } }
     public float CurrentHealth { get { return _health; } }
+    /// <summary>本机血量比例 0~1。</summary>
+    public float HealthRatio { get { return _maxHealth > 0f ? Mathf.Clamp01(_health / _maxHealth) : 1f; } }
+    /// <summary>队伍平均血量比例：单机就是本机，联机把房间内队友一并取平均。</summary>
+    public float TeamHealthRatio { get { return CoopClient.AverageHealthRatio(HealthRatio); } }
 
     // ---------- 联机：队友侧只接收主机的世界状态 ----------
     public void ApplyRemoteLayer(int layer)
@@ -113,7 +121,7 @@ public class ZombieGameManager : MonoBehaviour
         _phase = Phase.Combat;
         _delay = 0f;
         if (_backpack != null) _backpack.Hide();
-        _banner.text = Layers[_layer].Name + "\n[联机] 同步主机波次";
+        _banner.text = (_bossRun ? "隐藏关卡" : Layers[_layer].Name) + "\n[联机] 同步主机波次";
         _banner.color = new Color(1f, 0.85f, 0.3f);
     }
 
@@ -194,6 +202,8 @@ public class ZombieGameManager : MonoBehaviour
         _backpack.Hide();
 
         BuildHud();
+        _healthBar = TeamHealthBar.Create(_rig.Camera.transform);
+        _healthBar.gameObject.SetActive(false);
         BackendClient.OnRunResult += OnRemoteResult;
 
         // 刚进入游戏先显示登录 / 模式选择界面；选完才开局。
@@ -214,14 +224,12 @@ public class ZombieGameManager : MonoBehaviour
     void OnStartupDone(string mode)
     {
         _startupDone = true;
-        _bossRun = mode == "boss";
-        if (_bossRun) CoopClient.DisableCoop();   // 隐藏关卡是单人挑战，不进联机房间
         _hud.gameObject.SetActive(true);
         _banner.gameObject.SetActive(true);
+        if (_healthBar != null) _healthBar.gameObject.SetActive(true);
         if (mode == "coop")
             _banner.text = "联机房间 " + CoopClient.RoomCode + "\n选择开局配置";
-        else if (_bossRun)
-            _banner.text = "隐藏关卡已开启";
+        // 隐藏关卡不再由菜单选择：局内队伍平均血量 > 80% 时自动开启（单人用自己血量）。
         StartRun();
     }
 
@@ -285,6 +293,8 @@ public class ZombieGameManager : MonoBehaviour
         _meteorTimer = 0f;
         _novaCd = 0f;
         _restNote = null;
+        _bossRun = false;      // 重开一局重新按血量门槛判定
+        _bossNote = null;
         CoopBridge.ResetRun();
         _maxHealth = baseMaxHealth;
         _health = _maxHealth;
@@ -303,7 +313,9 @@ public class ZombieGameManager : MonoBehaviour
         _phase = Phase.Loadout;
         if (_backpack != null) _backpack.Hide();
         // 隐藏关卡一样有开局牌选择（沿用普通模式的武器配置与营地强化牌）
-        _banner.text = _bossRun ? "隐藏关卡 · 选择开局配置" : "选择开局配置";
+        _banner.text = _bossRun
+            ? "隐藏关卡" + (string.IsNullOrEmpty(_bossNote) ? "" : " · " + _bossNote) + "\n选择开局配置"
+            : "选择开局配置";
         _banner.color = _bossRun ? new Color(0.6f, 1f, 0.75f) : new Color(0.8f, 0.85f, 1f);
 
         var opts = new List<PerkChoiceUI.Option>
@@ -394,6 +406,7 @@ public class ZombieGameManager : MonoBehaviour
         SetWeaponActive(_rifle, _hasGun);
         if (_rifle != null && _hasGun) _rifle.ApplyPerks();
 
+        _bossNote = null;      // 开启提示只在开局配置页显示一次
         BeginCamp();
     }
 
@@ -580,6 +593,52 @@ public class ZombieGameManager : MonoBehaviour
         _delay = nextFloorDelay;
     }
 
+    // ---------- 隐藏关卡：清场时按队伍平均血量开启 ----------
+
+    /// <summary>
+    /// 每波清场的自然检查点判定：队伍（单机=自己，联机=房间内所有玩家）平均血量
+    /// 严格大于 80% 才自动开启隐藏关卡；血少就继续普通层，休整回血后还有机会再判。
+    /// 队友侧由主机的 boss 事件同步，不自己判定。
+    /// </summary>
+    bool TryStartHiddenBoss()
+    {
+        if (_bossRun || CoopClient.IsClient) return false;
+        float avg = TeamHealthRatio;
+        if (avg <= BossHealthGate) return false;
+        StartHiddenBoss(avg);
+        return true;
+    }
+
+    void StartHiddenBoss(float avg)
+    {
+        _bossRun = true;
+        _bossDamage = 0f;
+        _restNote = null;
+        _phase = Phase.Loadout;
+        _bossNote = "队伍平均血量 " + Mathf.RoundToInt(avg * 100f) + "% > 80%";
+        if (_choiceUI != null) _choiceUI.ClearNow();
+        if (_backpack != null) _backpack.Hide();
+        GameSfx.PlayHeal();
+        ShooterRig.Pulse(XRNode.LeftHand, 0.30f, 0.10f);
+        ShooterRig.Pulse(XRNode.RightHand, 0.30f, 0.10f);
+        CoopBridge.ReportBossStart();   // 主机通知队友一起切隐藏关
+        if (debugLogPerks)
+            Debug.Log("[BossGate] 队伍平均血量=" + avg.ToString("F2") + " 开启隐藏关卡");
+        BeginLoadout();                 // 隐藏关卡同样有开局牌选择
+    }
+
+    /// <summary>联机队友收到主机 boss 事件：进入同一套隐藏关卡流程。</summary>
+    public void ApplyRemoteBossStart()
+    {
+        if (_bossRun) return;
+        _bossRun = true;
+        _bossDamage = 0f;
+        _bossNote = "联机 · 队伍状态达标";
+        if (_choiceUI != null) _choiceUI.ClearNow();
+        if (_backpack != null) _backpack.Hide();
+        BeginLoadout();
+    }
+
     void Update()
     {
         // 编辑器内改脚本会触发域重载，委托类型字段不会被序列化、重载后变 null，
@@ -604,9 +663,10 @@ public class ZombieGameManager : MonoBehaviour
                 _delay -= Time.deltaTime;
                 if (_delay <= 0f)
                 {
-                    // 隐藏关卡只有一场 BOSS 战，清场即通关；普通模式继续逐层推进
+                    // 隐藏关卡只有一场 BOSS 战，清场即通关；
+                    // 普通模式先检查队伍平均血量是否达到隐藏关卡门槛，否则继续逐层推进
                     if (_bossRun) EndRun(true);
-                    else
+                    else if (!TryStartHiddenBoss())
                     {
                         _layer++;
                         if (_layer >= Layers.Length) EndRun(true);
@@ -652,6 +712,7 @@ public class ZombieGameManager : MonoBehaviour
         if (_novaCd > 0f) _novaCd -= Time.deltaTime;
 
         UpdateHud();
+        if (_healthBar != null) _healthBar.Set(TeamHealthRatio, _bossRun);
 
         if (_hpAlert > 0f) _hpAlert -= Time.deltaTime;
         if (_startupDone && !_runActive && AnyButtonPressed())

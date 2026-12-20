@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Net.WebSockets;
 using System.Text;
 using System.Threading;
@@ -46,9 +47,18 @@ public class CoopClient : MonoBehaviour
         public string t = "state";
         public long from;   // 服务端转发时写入发送者 id
         public string n;    // 玩家名
+        /// <summary>当前血量百分比 0~100（各端生命上限可能不同，用比例才能求队伍平均）。</summary>
         public int hp;
         public int k;       // 个人击杀
         public string w;    // 武器路线
+    }
+
+    /// <summary>服务端转发的 peer 消息：{"t":"peer","from":id,"p":{state}}，state 嵌在 p 里。</summary>
+    [Serializable] class PeerMsg
+    {
+        public string t;
+        public long from;
+        public State p;
     }
 
     /// <summary>所有游戏事件共用一个 DTO：服务端 d 对象里没有的字段保持默认值。</summary>
@@ -81,6 +91,7 @@ public class CoopClient : MonoBehaviour
     {
         public long id;
         public string name;
+        public int hp;      // 服务端缓存的 state.hp（百分比）
     }
 
     [Serializable] class Welcome
@@ -173,6 +184,31 @@ public class CoopClient : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// 队伍平均血量比例（0~1）：本机比例 + 房间内队友最新血量比例求平均。
+    /// 单人 / 未进房时直接返回本机比例；用于隐藏关卡 80% 门槛判定与血量条显示。
+    /// </summary>
+    public static float AverageHealthRatio(float localRatio)
+    {
+        var inst = Instance;
+        if (inst == null || !inst._coopEnabled || !InRoom) return Mathf.Clamp01(localRatio);
+        float sum = Mathf.Clamp01(localRatio);
+        int n = 1;
+        foreach (var kv in inst._peerHp) { sum += Mathf.Clamp01(kv.Value); n++; }
+        return sum / n;
+    }
+
+    /// <summary>参与平均的玩家数（含自己）。</summary>
+    public static int HealthSampleCount
+    {
+        get
+        {
+            var inst = Instance;
+            if (inst == null || !inst._coopEnabled || !InRoom) return 1;
+            return 1 + inst._peerHp.Count;
+        }
+    }
+
     public static event Action<CoopEvent> OnEvent;
 
     // ---------- 实例状态 ----------
@@ -195,6 +231,8 @@ public class CoopClient : MonoBehaviour
     bool _coopEnabled;      // 启动界面选择联机后才置 true
     string _pendingJoin = "";   // 连接建立后要发的建房/加入指令（"quick"/"create"/"join:xxxx"）
     string _lastError = "";
+    /// <summary>队友 id → 血量比例(0~1)，只在主线程 DrainMessages 里写。</summary>
+    readonly Dictionary<long, float> _peerHp = new Dictionary<long, float>();
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Bootstrap()
@@ -330,6 +368,7 @@ public class CoopClient : MonoBehaviour
         _host = false;
         _room = "";
         _members = 0;
+        _peerHp.Clear();
         var ws = _ws;
         _ws = null;
         try { if (_cts != null) _cts.Cancel(); } catch { }
@@ -360,10 +399,14 @@ public class CoopClient : MonoBehaviour
                         _host = w.host;
                         _room = w.room ?? "";
                         _members = 1;
+                        _peerHp.Clear();
                         if (!string.IsNullOrEmpty(_room)) _lastError = "";
                         if (w.peers != null)
                             foreach (var peer in w.peers)
+                            {
                                 CoopAvatars.Set(peer.id, peer.name, peer.Left, peer.Right, peer.Head);
+                                if (peer.hp > 0) _peerHp[peer.id] = peer.hp / 100f;
+                            }
                         Debug.Log("[Coop] 加入房间 " + _room + " " + (_host ? "主机" : "队员") + " id=" + _id);
                         break;
                     }
@@ -380,16 +423,23 @@ public class CoopClient : MonoBehaviour
                             {
                                 if (m.id == _id) continue;
                                 alive.Add(m.id);
+                                if (m.hp > 0) _peerHp[m.id] = m.hp / 100f;
                                 CoopAvatars.Set(m.id, m.name, Vector3.zero, Vector3.zero, Vector3.zero, true);
                             }
+                        // 成员离房后不再计入队伍平均血量
+                        var stale = new List<long>();
+                        foreach (var id in _peerHp.Keys) if (!alive.Contains(id)) stale.Add(id);
+                        foreach (var id in stale) _peerHp.Remove(id);
                         CoopAvatars.RemoveAbsent(alive);
                         break;
                     }
                 case "peer":
                     {
-                        var s = FromJson<State>(msg);
+                        var pm = FromJson<PeerMsg>(msg);
+                        var s = pm != null ? pm.p : null;
                         if (s == null) break;
-                        CoopAvatars.Set(s.from, s.n, s.Left, s.Right, s.Head);
+                        if (s.hp > 0 && pm.from != _id) _peerHp[pm.from] = s.hp / 100f;
+                        CoopAvatars.Set(pm.from, s.n, s.Left, s.Right, s.Head);
                         break;
                     }
                 case "ev":
@@ -401,7 +451,7 @@ public class CoopClient : MonoBehaviour
                 case "bye":
                     {
                         var b = FromJson<ByeInfo>(msg);
-                        if (b != null) CoopAvatars.Remove(b.from);
+                        if (b != null) { CoopAvatars.Remove(b.from); _peerHp.Remove(b.from); }
                         break;
                     }
                 case "error":
@@ -449,13 +499,16 @@ public class CoopClient : MonoBehaviour
         Instance._room = "";
         Instance._members = 0;
         Instance._lastError = "";
+        Instance._peerHp.Clear();
     }
 
     public static void SendState(State s)
     {
         if (Instance == null || !Instance._ready || s == null) return;
         s.n = BackendClient.Username;
-        Instance.SendRaw(JsonUtility.ToJson(s));
+        // 服务端把 state 内容放在 "p" 对象里（saveState / peer 转发都取 msg.p）。
+        // 顶层只保留 t，嵌套的 State 仍带 p/l/r 位姿数组与 hp 等字段。
+        Instance.SendRaw("{\"t\":\"state\",\"p\":" + JsonUtility.ToJson(s) + "}");
     }
 
     public static void SendEvent(string key, EventData d)
@@ -475,7 +528,7 @@ public class CoopClient : MonoBehaviour
             p = V3(rig.Camera != null ? rig.Camera.transform.position : rig.transform.position),
             l = V3(rig.LeftController != null ? rig.LeftController.position : rig.transform.position),
             r = V3(rig.RightController != null ? rig.RightController.position : rig.transform.position),
-            hp = mgr != null ? Mathf.Max(0, Mathf.CeilToInt(mgr.CurrentHealth)) : 0,
+            hp = mgr != null ? Mathf.RoundToInt(100f * mgr.HealthRatio) : 100,
             k = mgr != null ? mgr.Kills : 0,
             w = mgr != null && mgr.HasGun ? (mgr.HasSword ? "dual" : "gun") : "sword",
         };

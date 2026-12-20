@@ -79,6 +79,13 @@ public static class CoopBridge
         });
     }
 
+    /// <summary>主机判定队伍平均血量达标，通知队友一起进入隐藏关卡。</summary>
+    public static void ReportBossStart()
+    {
+        if (!CoopClient.IsHost) return;
+        CoopClient.SendEvent("boss", new CoopClient.EventData { head = true });
+    }
+
     public static void ReportRunOver(bool victory)
     {
         if (!CoopClient.IsHost) return;
@@ -209,6 +216,14 @@ public static class CoopBridge
                 {
                     var mgr = Object.FindObjectOfType<ZombieGameManager>();
                     if (mgr != null) mgr.ApplyRemoteScore(d.score, d.kills);
+                }
+                break;
+
+            case "boss":
+                if (CoopClient.IsClient)
+                {
+                    var mgr = Object.FindObjectOfType<ZombieGameManager>();
+                    if (mgr != null) mgr.ApplyRemoteBossStart();
                 }
                 break;
 
