@@ -495,11 +495,14 @@ public class StartupMenu : MonoBehaviour
     {
         if (CoopClient.InRoom)
         {
-            SetSub("房间 " + CoopClient.RoomCode + "  " + CoopClient.MemberCount + "/4 "
-                   + (CoopClient.IsHost ? "[房主]" : "[队员]") + "  等待队友…");
-            // 稍等一下让 room 广播的成员列表到位，再开局
+            // 房间号放到醒目的标题位，让房主看清后分享给队友（不再只是小字副标题一闪而过）
+            _title.text = "房间 " + CoopClient.RoomCode;
+            SetSub(CoopClient.MemberCount + "/4  "
+                   + (CoopClient.IsHost ? "[房主] 把房间号告诉队友" : "[队员] 等待房主开局"));
+            // 稍等一下让 room 广播的成员列表到位，再开局。
+            // 统一延长到 2.5s（各端一致，不改变相对时序），给房主留出看清/分享房间号的时间。
             float t = Time.realtimeSinceStartup - _waitStart;
-            if (t > 1.2f) Finish("coop");
+            if (t > 2.5f) Finish("coop");
             return;
         }
         SetSub("正在加入联机房间…  " + (Time.realtimeSinceStartup - _waitStart).ToString("F0") + "s");

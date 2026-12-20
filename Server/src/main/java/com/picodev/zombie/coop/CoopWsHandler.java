@@ -98,8 +98,12 @@ public class CoopWsHandler extends TextWebSocketHandler {
                 case "quick" -> joinRoom(session, pid, null);
                 case "join" -> joinRoom(session, pid, str(msg.get("room")));
                 case "create" -> {
-                    leaveRoom(session, pid);
-                    joinRoom(session, pid, newCode());
+                    // joinRoom 的 wanted 分支只处理「加入已存在的房间」，直接传 newCode()
+                    // 会因该房间尚未登记而命中「房间不存在或已满」报错。先把新房间登记进
+                    // rooms，再走 joinRoom 正常入房 + welcome 广播流程。
+                    CoopRoom created = new CoopRoom(newCode(), pid);
+                    rooms.put(created.code, created);
+                    joinRoom(session, pid, created.code);
                 }
                 case "leave" -> leaveRoom(session, pid);
                 case "state" -> {
