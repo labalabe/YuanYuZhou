@@ -14,7 +14,9 @@ public class CampScene : MonoBehaviour
     public const float ClearRadius = 2.6f;
 
     const float Scale = 1.05f;         // 比之前更小（原 1.8），贴近复活点装饰的尺寸
-    const float GroundOffset = 0.66f;  // 模型底部相对原点的下沉量（min.y ≈ -0.66）
+    // FBX 根节点已把模型底部对齐到本地 y=0（实测 prefab 本地 min.y≈0），
+    // 之前误按 min.y≈-0.66 抬高 0.66*Scale，导致篝火整个浮在空中。这里直接贴地。
+    const float GroundOffset = 0f;
 
     GameObject _fire;
     Light _light;
