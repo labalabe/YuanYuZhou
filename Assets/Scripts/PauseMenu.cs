@@ -198,16 +198,21 @@ public class PauseMenu : MonoBehaviour
         if (!_visible || Head == null || _root == null) return;
         Layout();
 
+        // 键鼠模式快捷键：ESC / P 切换暂停面板（打开时等同"继续游戏"）。
+        // timeScale=0 不影响 Update 与 Input.GetKeyDown，所以暂停中仍可用。
+        bool keyToggle = Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.P);
+
         if (!_open)
         {
-            // 只检测暂停按钮：手柄射线 + 鼠标
-            bool pointed = RayOnFace(_buttonFace, LeftHand, ButtonSize, ButtonSize)
-                        || RayOnFace(_buttonFace, RightHand, ButtonSize, ButtonSize)
-                        || RayOnFaceCam(_buttonFace, ButtonSize, ButtonSize);
+            // 只检测暂停按钮：手柄射线 + 鼠标（热区放大 1.5 倍，方便键鼠点中）
+            const float hot = ButtonSize * 1.5f;
+            bool pointed = RayOnFace(_buttonFace, LeftHand, hot, hot)
+                        || RayOnFace(_buttonFace, RightHand, hot, hot)
+                        || RayOnFaceCam(_buttonFace, hot, hot);
             if (_buttonMat != null)
                 _buttonMat.SetColor("_EmissionColor", pointed ? new Color(0.20f, 0.42f, 0.62f) : new Color(0.10f, 0.22f, 0.34f));
             bool held = pointed && (ConfirmHeld() || Input.GetMouseButton(0));
-            bool down = held && !_clickLatch;
+            bool down = (held && !_clickLatch) || keyToggle;
             _clickLatch = held;
             if (down) OpenPanel();
         }
@@ -224,8 +229,14 @@ public class PauseMenu : MonoBehaviour
             }
             SetHover(idx);
             bool held = idx >= 0 && (ConfirmHeld() || Input.GetMouseButton(0));
-            bool down = held && !_clickLatch;
+            bool down = (held && !_clickLatch) || keyToggle;
             _clickLatch = held;
+            if (keyToggle)
+            {
+                // ESC/P 在面板中 = 继续游戏
+                if (OnAction != null) OnAction("resume"); else ClosePanel();
+                return;
+            }
             if (down) Activate(idx);
         }
     }
