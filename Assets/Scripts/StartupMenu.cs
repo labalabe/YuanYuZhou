@@ -68,6 +68,8 @@ public class StartupMenu : MonoBehaviour
         SnapToHead();
         transform.position = _targetPos;
         transform.rotation = _targetRot;
+        // 整体放大面板，占满更多视野，像正式游戏主菜单而不是浮在场景里的小卡片
+        transform.localScale = Vector3.one * 1.7f;
         BuildPlate();
         Show(Page.Mode);
     }
@@ -87,6 +89,21 @@ public class StartupMenu : MonoBehaviour
 
     void BuildPlate()
     {
+        // 全屏深色遮罩：挡住背后的森林/武器场景，营造"进入主菜单"的沉浸感（无碰撞，不挡射线）
+        var veil = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        veil.name = "Backdrop Veil";
+        veil.transform.SetParent(transform, false);
+        // 面板 local +Z 指向场景深处（远离玩家），遮罩放到面板后方并放大到覆盖整个视野
+        veil.transform.localPosition = new Vector3(0f, 0f, 0.30f);
+        veil.transform.localScale = new Vector3(20f, 12f, 0.01f);
+        Kill(veil.GetComponent<Collider>());
+        // 用 Unlit 纯色，不受场景光照影响，保证真正做到"遮黑背景"
+        Shader veilShader = Shader.Find("Unlit/Color");
+        var vm = new Material(veilShader != null ? veilShader : Shader.Find("Standard"));
+        vm.color = new Color(0.016f, 0.020f, 0.036f);
+        if (vm.HasProperty("_EmissionColor")) vm.SetColor("_EmissionColor", Color.black);
+        veil.GetComponent<Renderer>().sharedMaterial = vm;
+
         // 主底板：深蓝紫玻璃质感
         _plate = GameObject.CreatePrimitive(PrimitiveType.Cube);
         _plate.name = "Login Plate";
@@ -126,10 +143,18 @@ public class StartupMenu : MonoBehaviour
         AddCorner(-0.44f, -0.295f, Blue);
         AddCorner(0.44f, -0.295f, Purple);
 
-        _title = MakeText(new Vector3(0f, 0.232f, 0.018f), "尸潮森林",
-            0.0090f, 64, Color.white, FontStyle.Bold);
+        // 左右竖侧边条：让面板看起来像正式 UI 边框
+        AddBar("Side L", new Vector3(-0.437f, 0.02f, 0.021f), new Vector3(0.003f, 0.55f, 0.003f), Blue);
+        AddBar("Side R", new Vector3(0.437f, 0.02f, 0.021f), new Vector3(0.003f, 0.55f, 0.003f), Purple);
+
+        // 英文品牌行（固定在标题上方）
+        MakeText(new Vector3(0f, 0.278f, 0.018f), "Z O M B I E   F O R E S T   ·   V R",
+            0.0038f, 48, new Color(0.46f, 0.72f, 0.98f), FontStyle.Bold);
+
+        _title = MakeText(new Vector3(0f, 0.225f, 0.018f), "尸潮森林",
+            0.0105f, 64, Color.white, FontStyle.Bold);
         // 副标题放在标题正下方（卡片顶边之上），与底部返回条彻底分离
-        _sub = MakeText(new Vector3(0f, 0.172f, 0.018f), "",
+        _sub = MakeText(new Vector3(0f, 0.170f, 0.018f), "",
             0.0048f, 48, new Color(0.72f, 0.78f, 0.90f), FontStyle.Normal);
     }
 
