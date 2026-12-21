@@ -91,6 +91,8 @@ public class RifleWeapon : MonoBehaviour
     readonly HashSet<Zombie> _railSet = new HashSet<Zombie>();
     readonly HashSet<Zombie> _blastSeen = new HashSet<Zombie>();
     readonly HashSet<Zombie> _ricochetSeen = new HashSet<Zombie>();
+    // 激光贯穿路径上已经吃到伤害的僵尸：弹跳弹不能再弹回这些目标，否则激光会自我重复弹射
+    readonly HashSet<Zombie> _railRicochetEx = new HashSet<Zombie>();
     static readonly Color RicochetColor = new Color(1f, 0.82f, 0.35f);
 
     TextMesh _ammoText;       // 枪身旁的剩余弹药数字
@@ -1059,10 +1061,12 @@ public class RifleWeapon : MonoBehaviour
     }
 
     /// <summary>弹跳弹：从命中点向附近未被打过的僵尸逐跳弹射，金色电弧 + 伤害逐跳衰减。</summary>
-    void RicochetFrom(Zombie first, Vector3 hitPoint, float baseDmg)
+    void RicochetFrom(Zombie first, Vector3 hitPoint, float baseDmg, HashSet<Zombie> exclude = null)
     {
         _ricochetSeen.Clear();
+        if (exclude != null) _ricochetSeen.UnionWith(exclude);  // 激光已直接命中的目标不再作为弹跳目标
         _ricochetSeen.Add(first);
+        int before = _ricochetSeen.Count;
         Vector3 from = hitPoint;
         float dmg = baseDmg * Perks.RicochetFrac;
         int hops = Perks.RicochetHops;
@@ -1078,7 +1082,7 @@ public class RifleWeapon : MonoBehaviour
             from = to;
             dmg *= 0.8f;
         }
-        if (_ricochetSeen.Count > 1) GameSfx.PlayLightning(true);
+        if (_ricochetSeen.Count > before) GameSfx.PlayLightning(true);
     }
 
     /// <summary>找 from 周围 range 内最近的活僵尸（排除 used 集合）。</summary>
@@ -1117,6 +1121,7 @@ public class RifleWeapon : MonoBehaviour
 
         Vector3 beamEnd = origin + dir * range;
         _railSet.Clear();
+        _railRicochetEx.Clear();
         for (int i = 0; i < _railBuf.Count; i++)
         {
             var hit = _railBuf[i];
@@ -1139,6 +1144,14 @@ public class RifleWeapon : MonoBehaviour
             if (crit) dmg *= 2f;
 
             zombie.TakeDamage(dmg, head, hit.point);
+
+            // 弹跳弹：激光贯穿的每个命中点都触发弹跳（排除激光自身贯穿的目标）
+            if (Perks.HasRicochet)
+            {
+                _railRicochetEx.Add(zombie);
+                RicochetFrom(zombie, hit.point, dmg, _railRicochetEx);
+            }
+
             if (Feedback != null)
             {
                 string tag = (head ? "爆头 " : "") + (crit ? "暴击 " : "");
