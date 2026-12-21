@@ -82,6 +82,8 @@ public class ZombieGameManager : MonoBehaviour
     BossHealthBar _bossBar;     // 隐藏关卡双生 BOSS 剩余血量条（只在 BOSS 战显示）
     StartupMenu _startup;    // 刚进入游戏时的模式选择界面
     PauseMenu _pause;        // 游戏途中常驻的暂停按钮 + 面板（继续/重开/退回主菜单）
+    SettleMenu _settle;      // 对局结算面板（再来一局 / 返回主菜单）
+    string _settleSummary;   // 结算面板摘要（线上结果异步到达后追加）
     bool _paused;            // 暂停中：冻结世界（timeScale=0）并禁用武器
     bool _startupDone;       // 选完模式才允许开局（也挡住 A 键重开的误触）
     string _restNote;        // 本阶段选了「休整」时，进层横幅附带的回血提示
@@ -164,12 +166,12 @@ public class ZombieGameManager : MonoBehaviour
         if (_bossBar != null) _bossBar.gameObject.SetActive(false);
         if (_choiceUI != null) _choiceUI.ClearNow();
         if (_backpack != null) _backpack.Hide();
-        if (_banner != null)
+        if (_banner != null) _banner.gameObject.SetActive(false);
+        if (_settle != null)
         {
-            _banner.text = (victory ? "队伍通关" : "队伍阵亡")
-                + "\n总分 " + _score + "   击杀 " + _kills
-                + "\n按手柄 A 键再来一局";
-            _banner.color = victory ? new Color(0.4f, 1f, 0.5f) : new Color(1f, 0.35f, 0.3f);
+            _settleSummary = (victory ? "队伍通关" : "队伍阵亡")
+                + "\n总分 " + _score + "   击杀 " + _kills;
+            _settle.Show(_settleSummary);
         }
     }
     // 线上结算（BackendClient 异步回调后追加到结算横幅）
@@ -260,6 +262,15 @@ public class ZombieGameManager : MonoBehaviour
         _pause.RightHand = _rig.RightController;
         _pause.OnAction = OnPauseAction;
         _pause.Hide();
+
+        // 对局结算面板：结算后才弹出，提供再来一局 / 返回主菜单
+        var settleGo = new GameObject("SettleMenu");
+        _settle = settleGo.AddComponent<SettleMenu>();
+        _settle.Head = _rig.Camera.transform;
+        _settle.LeftHand = _rig.LeftController;
+        _settle.RightHand = _rig.RightController;
+        _settle.OnAction = OnSettleAction;
+        _settle.Hide();
     }
 
     void OnStartupDone(string mode)
@@ -288,6 +299,14 @@ public class ZombieGameManager : MonoBehaviour
             ResumeGame();
             ReturnToMainMenu();
         }
+    }
+
+    /// <summary>结算面板两个选项：再来一局 / 返回主菜单。</summary>
+    void OnSettleAction(string action)
+    {
+        if (_paused) ResumeGame();
+        if (action == "restart") StartRun();
+        else if (action == "menu") ReturnToMainMenu();
     }
 
     void PauseGame()
@@ -323,6 +342,8 @@ public class ZombieGameManager : MonoBehaviour
         if (_backpack != null) _backpack.Hide();
         if (_bossBar != null) _bossBar.gameObject.SetActive(false);
         if (_bossCountdownText != null) _bossCountdownText.gameObject.SetActive(false);
+        if (_settle != null) _settle.Hide();
+        SwordAura.Detach();
         if (_banner != null) _banner.text = "";
         SetWeaponActive(_sword, false);
         SetWeaponActive(_rifle, false);
@@ -389,6 +410,9 @@ public class ZombieGameManager : MonoBehaviour
     {
         // 重开/新局前清场：停掉旧僵尸与未完成的刷怪，避免残留敌人
         if (_spawner != null) _spawner.DespawnAll();
+        if (_settle != null) _settle.Hide();
+        if (_banner != null) _banner.gameObject.SetActive(true);
+        SwordAura.Detach();
         Perks.Reset();
         ZombieBuffs.Reset();
         _loadout = Loadout.Dual;
@@ -829,6 +853,11 @@ public class ZombieGameManager : MonoBehaviour
             else if (!_pause.IsOpen && _paused) ResumeGame();
         }
 
+        // 周身剑阵：按卡牌状态驱动（热重载后也能自动重建），结算/菜单阶段不残留
+        bool wantAura = _runActive && Perks.HasSwordAura;
+        if (wantAura && !SwordAura.Active) SwordAura.Attach(_rig.transform);
+        else if (!wantAura && SwordAura.Active) SwordAura.Detach();
+
         // 狂怒词条读这里：血量比例每帧同步，武器不需要持有 GameManager 引用。
         Perks.PlayerHpRatio = _maxHealth > 0f ? Mathf.Clamp01(_health / _maxHealth) : 1f;
         CoopBridge.Tick();
@@ -944,7 +973,8 @@ public class ZombieGameManager : MonoBehaviour
         }
 
         if (_hpAlert > 0f) _hpAlert -= Time.deltaTime;
-        if (_startupDone && !_runActive && AnyButtonPressed())
+        // 结算面板显示时 A 键交给面板处理（指向按钮则选它，否则默认重开），避免与面板双重触发
+        if (_startupDone && !_runActive && (_settle == null || !_settle.IsVisible) && AnyButtonPressed())
             StartRun();
     }
 
@@ -1207,10 +1237,14 @@ public class ZombieGameManager : MonoBehaviour
         _remoteReceived = false;
         _remote = default;
 
-        if (_banner != null)
+        // 结算信息统一收敛到结算面板，避免旧横幅大段文字与面板叠在一起
+        if (_banner != null) _banner.gameObject.SetActive(false);
+        if (_settle != null)
         {
-            _banner.text = SettleText(victory);
-            _banner.color = victory ? new Color(0.4f, 1f, 0.5f) : new Color(1f, 0.35f, 0.3f);
+            _settleSummary = (_bossRun ? "隐藏关卡 " : "") + (victory ? "通关" : "阵亡")
+                + "\n分数 " + _score + "   击杀 " + _kills
+                + "\n第 " + Mathf.Min(_layer + 1, Layers.Length) + " 层   用时 " + TimeText();
+            _settle.Show(_settleSummary);
         }
 
         // 上报本局成绩（异步）：在线则结算后补上线上排名，离线则缓存待补传
@@ -1232,6 +1266,25 @@ public class ZombieGameManager : MonoBehaviour
         _remote = r;
         _remoteReceived = true;
         if (_banner != null) _banner.text = SettleText(_settleVictory);
+        // 线上结果异步回来：追加到结算面板摘要（横幅此时已隐藏）
+        if (_settle != null)
+        {
+            string extra = "";
+            if (r.ok)
+            {
+                extra = "\n线上排名 #" + r.rank + " / 共 " + r.totalPlayers + " 人"
+                      + "\n最高分 " + r.bestScore;
+            }
+            else if (r.offline)
+            {
+                extra = "\n离线模式 · 成绩已缓存";
+            }
+            if (!string.IsNullOrEmpty(extra))
+            {
+                _settleSummary += extra;
+                _settle.SetSummary(_settleSummary);
+            }
+        }
     }
 
     /// <summary>结算横幅文本：本地结算 + 线上排名（异步结果到达后追加）。</summary>

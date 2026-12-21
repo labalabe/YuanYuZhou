@@ -15,10 +15,10 @@ public enum PerkId
     // --- 稀有：枪系 ---
     AmmoRegen, Ricochet,
     // --- 稀有：刀系 ---
-    SwordWave, Boomerang,
+    SwordWave, Boomerang, SwordAura,
     // --- 史诗：武器进化（同一把武器只能选一条线）---
     GunOvercharge, GunPlasma, GunRailgun,
-    SwordEnergy, SwordRift, SwordStorm,
+    SwordEnergy, SwordRift, SwordStorm, SwordTempest,
 }
 
 public enum Rarity { Common, Rare, Epic }
@@ -94,6 +94,7 @@ public static class Perks
         // 稀有 · 刀系
         new Def(PerkId.SwordWave,    "剑气",   "挥刀射出飞行剑气",  Rarity.Rare,   PerkPool.Sword),
         new Def(PerkId.Boomerang,    "回旋刃", "挥刀掷出回旋飞刃",  Rarity.Rare,   PerkPool.Sword),
+        new Def(PerkId.SwordAura,    "周身剑阵", "6 把飞剑环绕，持续切割近身僵尸", Rarity.Rare, PerkPool.Sword),
 
         // 史诗 · 枪系进化（三选一）
         new Def(PerkId.GunOvercharge, "过载核心", "射速+30% 伤害+25%", Rarity.Epic, PerkPool.Gun),
@@ -104,6 +105,7 @@ public static class Perks
         new Def(PerkId.SwordEnergy,   "能量刃",   "更长更痛 金色刀光", Rarity.Epic, PerkPool.Sword),
         new Def(PerkId.SwordRift,     "裂空刃",   "挥砍自带剑气",     Rarity.Epic, PerkPool.Sword),
         new Def(PerkId.SwordStorm,    "剑刃风暴", "挥砍绽放环形剑气",  Rarity.Epic, PerkPool.Sword),
+        new Def(PerkId.SwordTempest,  "万剑归宗", "剑阵进阶：12 把飞剑 + 自动剑气", Rarity.Epic, PerkPool.Sword),
     };
 
     static readonly Dictionary<PerkId, int> Owned = new Dictionary<PerkId, int>();
@@ -164,8 +166,9 @@ public static class Perks
     public static bool IsEnergyBlade { get { return Has(PerkId.SwordEnergy); } }
     public static bool IsRiftBlade { get { return Has(PerkId.SwordRift); } }
     public static bool IsStormBlade { get { return Has(PerkId.SwordStorm); } }
+    public static bool IsSwordTempest { get { return Has(PerkId.SwordTempest); } }
     public static bool HasGunEvo { get { return IsOvercharge || IsPlasma || IsRailgun; } }
-    public static bool HasSwordEvo { get { return IsEnergyBlade || IsRiftBlade || IsStormBlade; } }
+    public static bool HasSwordEvo { get { return IsEnergyBlade || IsRiftBlade || IsStormBlade || IsSwordTempest; } }
 
     // ---- 聚合属性：武器、玩家、结算都从这里读 ----
 
@@ -188,11 +191,23 @@ public static class Perks
     /// <summary>刃域带来的挥砍范围倍率。</summary>
     public static float BladeReachMul { get { return 1f + 0.18f * Count(PerkId.BladeReach); } }
     /// <summary>能量刃：刀身更长、伤害更高。</summary>
-    public static float SwordEvoDamageMul { get { return IsEnergyBlade ? 1.40f : (IsRiftBlade ? 1.12f : (IsStormBlade ? 1.15f : 1f)); } }
-    public static float SwordEvoReachMul { get { return IsEnergyBlade ? 1.25f : (IsStormBlade ? 1.12f : 1f); } }
+    public static float SwordEvoDamageMul { get { return IsEnergyBlade ? 1.40f : (IsRiftBlade ? 1.12f : (IsStormBlade ? 1.15f : (IsSwordTempest ? 1.20f : 1f))); } }
+    public static float SwordEvoReachMul { get { return IsEnergyBlade ? 1.25f : (IsStormBlade ? 1.12f : (IsSwordTempest ? 1.10f : 1f)); } }
     /// <summary>裂空刃：挥砍自带剑气，且剑气更强。</summary>
     public static bool WaveAlways { get { return Has(PerkId.SwordWave) || IsRiftBlade; } }
     public static float WaveDamageMul { get { return IsRiftBlade ? 1.40f : 1f; } }
+
+    /// <summary>周身剑阵：稀有卡开启，万剑归宗进化后自动获得并强化。</summary>
+    public static bool HasSwordAura { get { return Has(PerkId.SwordAura) || IsSwordTempest; } }
+    public static int SwordAuraCount { get { return IsSwordTempest ? 12 : 6; } }
+    public static float SwordAuraRadius { get { return IsSwordTempest ? 3.2f : 2.4f; } }
+    public static float SwordAuraDamage
+    {
+        get { return (IsSwordTempest ? 26f : 16f) * Mathf.Max(1, Count(PerkId.SwordAura)); }
+    }
+    public static float SwordAuraInterval { get { return IsSwordTempest ? 0.60f : 0.85f; } }
+    /// <summary>万剑归宗：每 2.5 秒自动向最近僵尸发射一道剑气。</summary>
+    public static float SwordAuraAutoWaveInterval { get { return IsSwordTempest ? 2.5f : 0f; } }
 
     // 枪系数值
     /// <summary>过载核心：射速更快、伤害更高；湮灭射线：射速更慢、伤害更高。</summary>
@@ -299,6 +314,7 @@ public static class Perks
             case PerkId.SwordEnergy:
             case PerkId.SwordRift:
             case PerkId.SwordStorm:
+            case PerkId.SwordTempest:
                 return HasSwordEvo;
             case PerkId.SwordWave:
                 // 裂空刃自带剑气（WaveAlways），拿到裂空刃后剑气卡就不再出现

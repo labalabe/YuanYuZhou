@@ -245,6 +245,11 @@ public class SwordWeapon : MonoBehaviour
         float reachNow = reach * Perks.BladeReachMul * Perks.SwordEvoReachMul;
         float evoMul = Perks.SwordEvoDamageMul;
 
+        // 挥砍弧光：双层扇形剑风，颜色跟随当前刀身进化状态
+        SwordSlashFX.Slash(origin, forward, reachNow * 0.85f,
+            BladeGlowColor(Perks.IsEnergyBlade, Perks.IsRiftBlade, Perks.IsStormBlade,
+                           Perks.Has(PerkId.FlameBlade)));
+
         Vector3 waveDir = ProjectOnPlane(forward);
         // 剑气：稀有卡自带，裂空刃进化后无条件附带
         if (Perks.WaveAlways)
