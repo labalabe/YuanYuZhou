@@ -26,6 +26,8 @@ public final class RunDtos {
             @Min(value = 0, message = "kills 不能为负") int kills,
             @Min(value = 0, message = "durationS 不能为负") int durationS,
             @Min(value = 0, message = "remainingHp 不能为负") int remainingHp,
+            boolean hidden,
+            boolean bossCleared,
             List<String> perkIds,
             String weaponPath
     ) {

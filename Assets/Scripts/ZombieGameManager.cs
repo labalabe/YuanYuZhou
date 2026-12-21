@@ -1215,9 +1215,14 @@ public class ZombieGameManager : MonoBehaviour
 
         // 上报本局成绩（异步）：在线则结算后补上线上排名，离线则缓存待补传
         if (BackendClient.Instance != null)
-            BackendClient.SubmitRun(Mathf.Min(_layer + 1, Layers.Length), _kills,
+        {
+            // 隐藏关按终层战绩记录；hidden/bossCleared 让网页能单独统计隐藏关参与与通关
+            int reportedDepth = _bossRun ? Layers.Length : Mathf.Min(_layer + 1, Layers.Length);
+            BackendClient.SubmitRun(reportedDepth, _kills,
                 Mathf.FloorToInt(_runTime), Mathf.Max(0, Mathf.CeilToInt(_health)),
+                _bossRun, _bossRun && victory,
                 CollectPerkIds(), WeaponPathKey());
+        }
     }
 
     /// <summary>后端结算结果回来：仍是结算界面就刷新横幅。</summary>

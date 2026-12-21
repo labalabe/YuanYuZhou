@@ -18,6 +18,8 @@ public final class RankDtos {
             int bestScore,
             int totalRuns,
             int maxDepth,
+            int hiddenRuns,
+            int bossClears,
             String lastPlayed
     ) {
     }
@@ -33,6 +35,8 @@ public final class RankDtos {
             int bestScore,
             int totalRuns,
             int maxDepth,
+            int hiddenRuns,
+            int bossClears,
             String lastPlayed
     ) {
     }
@@ -53,6 +57,8 @@ public final class RankDtos {
             int depth,
             int kills,
             int durationS,
+            boolean hidden,
+            boolean bossCleared,
             String finishedAt
     ) {
     }
@@ -65,6 +71,8 @@ public final class RankDtos {
             int topScore,
             int avgScore,
             int avgDurationS,
+            int hiddenRuns,
+            int bossClears,
             List<DepthCount> depthCounts,
             List<WeaponCount> weaponCounts,
             List<RecentRun> recentRuns

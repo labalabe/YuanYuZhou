@@ -205,6 +205,23 @@
     color: var(--amber); background: rgba(255, 180, 84, .1); border: 1px solid rgba(255, 180, 84, .2);
   }
   .depth-badge.max { color: var(--green); background: rgba(141, 255, 106, .1); border-color: rgba(141, 255, 106, .25); }
+  .hidden-badge {
+    display: inline-block; padding: 2px 7px; border-radius: 6px;
+    font-family: var(--mono); font-size: 11.5px; white-space: nowrap;
+    color: #d5b6ff; background: rgba(185, 140, 255, .11); border: 1px solid rgba(185, 140, 255, .28);
+  }
+  .hidden-badge.cleared { color: #ffd166; background: rgba(255, 209, 102, .1); border-color: rgba(255, 209, 102, .28); }
+  .hidden-tag {
+    margin-left: 6px; padding: 1px 6px; border-radius: 999px; vertical-align: middle;
+    font-size: 10.5px; font-weight: 700; color: #d5b6ff; background: rgba(185, 140, 255, .14);
+  }
+  .boss-summary { margin: 0 0 10px; font-size: 12px; color: var(--muted); }
+  .boss-summary b { font-family: var(--mono); color: #d5b6ff; font-size: 14px; }
+  .boss-row { display: flex; align-items: center; gap: 9px; padding: 7px 0; border-top: 1px solid var(--line); }
+  .boss-row:first-of-type { border-top: 0; }
+  .boss-main { flex: 1; min-width: 0; }
+  .boss-clears { font-family: var(--mono); font-size: 13px; font-weight: 700; color: #ffd166; white-space: nowrap; }
+  .boss-clears small { display: block; font-size: 10px; font-weight: 500; color: var(--dim); text-align: right; }
 
   .board-state { padding: 46px 22px 52px; text-align: center; color: var(--muted); font-size: 13.5px; line-height: 1.85; }
   .board-state p { margin: 0; }
@@ -410,6 +427,7 @@
               <th class="num">最高分</th>
               <th class="num">对局</th>
               <th>最深</th>
+              <th>隐藏关</th>
               <th>最近游玩</th>
             </tr>
           </thead>
@@ -434,6 +452,16 @@
           <div class="me-result" id="meResult">
             <p class="me-hint">头显 HUD 左上角显示的「线上 玩家_XXXX」就是你的玩家名，输入后可查看全服名次。</p>
           </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-label="隐藏关记录">
+        <div class="panel-head">
+          <div class="panel-title"><span class="bar"></span>隐藏 BOSS 记录 <small>双生树妖</small></div>
+        </div>
+        <div class="panel-body">
+          <p class="boss-summary" id="bossSummary">全服 <b>0</b> 次进入 · <b>0</b> 次通关</p>
+          <div id="bossList"></div>
         </div>
       </section>
 
@@ -696,6 +724,8 @@
       var av = avatarFor(name);
       var rk = Number(r.rank) || 0;
       var depth = Number(r.maxDepth) || 0;
+      var clears = Number(r.bossClears) || 0;
+      var attempts = Number(r.hiddenRuns) || 0;
       var isMe = state.me && name === state.me;
       var cls = [];
       if (rk >= 1 && rk <= 3) cls.push('top' + rk);
@@ -707,6 +737,9 @@
         '<td class="num"><span class="score">' + formatInt(r.bestScore) + '</span></td>' +
         '<td class="num">' + formatInt(r.totalRuns) + '</td>' +
         '<td><span class="depth-badge' + (depth >= 5 ? ' max' : '') + '">第 ' + depth + ' 层</span></td>' +
+        '<td>' + (clears > 0 ? '<span class="hidden-badge cleared">通关 ' + clears + '</span>'
+          : attempts > 0 ? '<span class="hidden-badge">参与 ' + attempts + '</span>'
+          : '<span class="time">—</span>') + '</td>' +
         '<td class="time" title="' + esc(r.lastPlayed || '') + '">' + timeAgo(r.lastPlayed) + '</td>' +
         '</tr>';
     }).join('');
@@ -796,6 +829,7 @@
         '<span class="avatar sm" style="--c:' + av.color + '">' + esc(av.label) + '</span>' +
         '<div class="recent-main">' +
           '<div class="recent-top"><button type="button" class="link" data-name="' + esc(name) + '">' + esc(name) + '</button>' +
+            (r.hidden ? '<span class="hidden-tag">' + (r.bossCleared ? '通关' : '参与') + '</span>' : '') +
             '<span class="recent-time" title="' + esc(r.finishedAt || '') + '">' + timeAgo(r.finishedAt) + '</span></div>' +
           '<div class="recent-sub">第 ' + (Number(r.depth) || 0) + ' 层 · 击杀 ' + formatInt(r.kills) +
             ' · 用时 ' + fmtDuration(r.durationS) + '</div>' +
@@ -830,6 +864,8 @@
     var name = String(card.username || '');
     var av = avatarFor(name);
     var depth = Number(card.maxDepth) || 0;
+    var clears = Number(card.bossClears) || 0;
+    var attempts = Number(card.hiddenRuns) || 0;
     box.innerHTML = '<div class="me-card">' +
       '<div class="me-head">' +
         '<span class="avatar" style="--c:' + av.color + '">' + esc(av.label) + '</span>' +
@@ -841,14 +877,46 @@
         '<div class="me-cell"><span>最高分</span><b>' + formatInt(card.bestScore) + '</b></div>' +
         '<div class="me-cell"><span>完成对局</span><b>' + formatInt(card.totalRuns) + '</b></div>' +
         '<div class="me-cell"><span>最深到达</span><b>第 ' + depth + ' 层</b></div>' +
+        '<div class="me-cell"><span>隐藏关通关 / 参与</span><b>' + clears + ' / ' + attempts + '</b></div>' +
         '<div class="me-cell"><span>最近游玩</span><b>' + timeAgo(card.lastPlayed) + '</b></div>' +
       '</div>' +
       '</div>';
   }
 
+  function renderBossRecords() {
+    var o = state.overview || {};
+    $('bossSummary').innerHTML = '全服 <b>' + formatInt(o.hiddenRuns || 0) + '</b> 次进入 · <b>' +
+      formatInt(o.bossClears || 0) + '</b> 次通关';
+    var list = (state.board || []).filter(function (r) {
+      return (Number(r.hiddenRuns) || 0) > 0 || (Number(r.bossClears) || 0) > 0;
+    });
+    list.sort(function (a, b) {
+      return (Number(b.bossClears) || 0) - (Number(a.bossClears) || 0)
+          || (Number(b.hiddenRuns) || 0) - (Number(a.hiddenRuns) || 0)
+          || (Number(b.bestScore) || 0) - (Number(a.bestScore) || 0);
+    });
+    if (!list.length) {
+      $('bossList').innerHTML = '<p class="me-hint">暂无隐藏关记录。第五层清场且队伍平均血量 &gt;80% 才会开启。</p>';
+      return;
+    }
+    $('bossList').innerHTML = list.slice(0, 5).map(function (r) {
+      var name = String(r.username || '未知玩家');
+      var av = avatarFor(name);
+      var clears = Number(r.bossClears) || 0;
+      var attempts = Number(r.hiddenRuns) || 0;
+      return '<div class="boss-row">' +
+        '<span class="avatar sm" style="--c:' + av.color + '">' + esc(av.label) + '</span>' +
+        '<div class="boss-main"><button type="button" class="link" data-name="' + esc(name) + '">' + esc(name) + '</button>' +
+          '<div class="recent-sub">参与 ' + formatInt(attempts) + ' 次 · 最高 ' + formatInt(r.bestScore) + '</div></div>' +
+        '<div class="boss-clears">' + formatInt(clears) + '<small>通关</small></div>' +
+        '</div>';
+    }).join('');
+  }
+
   function renderAll() {
     renderStats();
     renderBoard();
+    renderBossRecords();
     renderDepth();
     renderWeapons();
     renderRecent();
@@ -969,6 +1037,14 @@
   });
 
   $('recentList').addEventListener('click', function (e) {
+    var btn = e.target.closest('button[data-name]');
+    if (!btn) return;
+    var name = btn.getAttribute('data-name');
+    $('lookupInput').value = name;
+    lookupPlayer(name);
+  });
+
+  $('bossList').addEventListener('click', function (e) {
     var btn = e.target.closest('button[data-name]');
     if (!btn) return;
     var name = btn.getAttribute('data-name');

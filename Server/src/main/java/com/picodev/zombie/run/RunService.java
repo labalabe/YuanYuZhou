@@ -63,7 +63,8 @@ public class RunService {
 
         int score = computeScore(req.kills(), req.depth(), req.durationS(), req.remainingHp());
 
-        runDao.finish(req.runId(), req.depth(), req.kills(), req.durationS(), score);
+        runDao.finish(req.runId(), req.depth(), req.kills(), req.durationS(), score,
+                req.hidden(), req.bossCleared());
         runDao.insertBuild(req.runId(),
                 writePerks(req.perkIds()),
                 req.weaponPath() == null ? "both" : req.weaponPath());

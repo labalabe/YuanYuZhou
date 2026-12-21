@@ -48,6 +48,8 @@ public class BackendClient : MonoBehaviour
         public int kills;
         public int durationS;
         public int remainingHp;
+        public bool hidden;
+        public bool bossCleared;
         public string[] perkIds;
         public string weaponPath;
     }
@@ -82,6 +84,8 @@ public class BackendClient : MonoBehaviour
         public int kills;
         public int durationS;
         public int remainingHp;
+        public bool hidden;
+        public bool bossCleared;
         public string perkIdsJson;
         public string weaponPath;
     }
@@ -196,6 +200,7 @@ public class BackendClient : MonoBehaviour
 
     /// <summary>一局结束（GameManager.EndRun 调用）：有网就上报，没网入本地队列。</summary>
     public static void SubmitRun(int depth, int kills, int durationS, int remainingHp,
+                                 bool hidden, bool bossCleared,
                                  string[] perkIds, string weaponPath)
     {
         if (Instance == null) return;
@@ -205,6 +210,8 @@ public class BackendClient : MonoBehaviour
             kills = kills,
             durationS = durationS,
             remainingHp = remainingHp,
+            hidden = hidden,
+            bossCleared = bossCleared,
             perkIdsJson = JsonUtility.ToJson(new PerkIdsWrap { items = perkIds ?? new string[0] }),
             weaponPath = string.IsNullOrEmpty(weaponPath) ? "both" : weaponPath,
         };
@@ -422,6 +429,8 @@ public class BackendClient : MonoBehaviour
             kills = run.kills,
             durationS = run.durationS,
             remainingHp = run.remainingHp,
+            hidden = run.hidden,
+            bossCleared = run.bossCleared,
             perkIds = ParsePerkIds(run.perkIdsJson),
             weaponPath = run.weaponPath,
         };

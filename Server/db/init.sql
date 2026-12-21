@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS runs (
   kills       INT             NOT NULL DEFAULT 0,
   duration_s  INT             NOT NULL DEFAULT 0,
   score       INT             NOT NULL DEFAULT 0,
+  hidden      TINYINT(1)      NOT NULL DEFAULT 0 COMMENT '是否进入隐藏BOSS关',
+  boss_cleared TINYINT(1)     NOT NULL DEFAULT 0 COMMENT '是否击败隐藏BOSS',
   finished_at DATETIME        NULL COMMENT 'NULL 表示进行中的局',
   PRIMARY KEY (id),
   KEY idx_player_time (player_id, finished_at),
@@ -104,7 +106,9 @@ SELECT p.id               AS player_id,
        MAX(r.score)       AS best_score,
        COUNT(r.id)        AS total_runs,
        MAX(r.depth)       AS max_depth,
-       MAX(r.finished_at) AS last_played
+       MAX(r.finished_at) AS last_played,
+       SUM(CASE WHEN r.hidden = 1 THEN 1 ELSE 0 END)       AS hidden_runs,
+       SUM(CASE WHEN r.boss_cleared = 1 THEN 1 ELSE 0 END) AS boss_clears
 FROM players p
 JOIN runs r ON r.player_id = p.id
 WHERE r.finished_at IS NOT NULL

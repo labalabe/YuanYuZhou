@@ -23,14 +23,16 @@ import java.util.Optional;
 public class RunDao {
 
     public record RunRow(long id, long playerId, long seed, int depth, int kills,
-                         int durationS, int score, Timestamp finishedAt) {
+                         int durationS, int score, boolean hidden, boolean bossCleared,
+                         Timestamp finishedAt) {
         public boolean isFinished() {
             return finishedAt != null;
         }
     }
 
     private record BoardRow(long playerId, String username, int bestScore,
-                            int totalRuns, int maxDepth, String lastPlayed) {
+                            int totalRuns, int maxDepth, int hiddenRuns, int bossClears,
+                            String lastPlayed) {
     }
 
     private final JdbcTemplate jdbc;
@@ -58,7 +60,7 @@ public class RunDao {
 
     public Optional<RunRow> findById(long runId) {
         List<RunRow> rows = jdbc.query(
-                "SELECT id, player_id, seed, depth, kills, duration_s, score, finished_at FROM runs WHERE id = ?",
+                "SELECT id, player_id, seed, depth, kills, duration_s, score, hidden, boss_cleared, finished_at FROM runs WHERE id = ?",
                 (rs, i) -> new RunRow(
                         rs.getLong("id"),
                         rs.getLong("player_id"),
@@ -67,17 +69,21 @@ public class RunDao {
                         rs.getInt("kills"),
                         rs.getInt("duration_s"),
                         rs.getInt("score"),
+                        rs.getBoolean("hidden"),
+                        rs.getBoolean("boss_cleared"),
                         rs.getTimestamp("finished_at")),
                 runId);
         return rows.stream().findFirst();
     }
 
-    public void finish(long runId, int depth, int kills, int durationS, int score) {
+    public void finish(long runId, int depth, int kills, int durationS, int score,
+                       boolean hidden, boolean bossCleared) {
         jdbc.update("""
                 UPDATE runs
-                   SET depth = ?, kills = ?, duration_s = ?, score = ?, finished_at = NOW()
+                   SET depth = ?, kills = ?, duration_s = ?, score = ?,
+                       hidden = ?, boss_cleared = ?, finished_at = NOW()
                  WHERE id = ? AND finished_at IS NULL
-                """, depth, kills, durationS, score, runId);
+                """, depth, kills, durationS, score, hidden, bossCleared, runId);
     }
 
     public void insertBuild(long runId, String perkJson, String weaponPath) {
@@ -139,6 +145,7 @@ public class RunDao {
     public List<LeaderboardEntry> leaderboard(int top) {
         List<BoardRow> rows = jdbc.query("""
                 SELECT player_id, username, best_score, total_runs, max_depth,
+                       hidden_runs, boss_clears,
                        DATE_FORMAT(last_played, '%Y-%m-%d %H:%i:%s') AS last_played
                   FROM v_leaderboard
                  ORDER BY best_score DESC, last_played ASC, player_id ASC
@@ -150,13 +157,15 @@ public class RunDao {
                         rs.getInt("best_score"),
                         rs.getInt("total_runs"),
                         rs.getInt("max_depth"),
+                        rs.getInt("hidden_runs"),
+                        rs.getInt("boss_clears"),
                         rs.getString("last_played")),
                 top);
         List<LeaderboardEntry> out = new ArrayList<>(rows.size());
         for (int i = 0; i < rows.size(); i++) {
             BoardRow r = rows.get(i);
             out.add(new LeaderboardEntry(i + 1, r.playerId(), r.username(), r.bestScore(),
-                    r.totalRuns(), r.maxDepth(), r.lastPlayed()));
+                    r.totalRuns(), r.maxDepth(), r.hiddenRuns(), r.bossClears(), r.lastPlayed()));
         }
         return out;
     }
@@ -195,12 +204,15 @@ public class RunDao {
      */
     public Optional<PlayerCard> playerCard(String username) {
         List<PlayerCard> rows = jdbc.query("""
-                SELECT t.rk, t.username, t.best_score, t.total_runs, t.max_depth, t.last_played
+                SELECT t.rk, t.username, t.best_score, t.total_runs, t.max_depth,
+                       t.hidden_runs, t.boss_clears, t.last_played
                   FROM (
                     SELECT v.username,
                            v.best_score,
                            v.total_runs,
                            v.max_depth,
+                           v.hidden_runs,
+                           v.boss_clears,
                            DATE_FORMAT(v.last_played, '%Y-%m-%d %H:%i:%s') AS last_played,
                            (SELECT COUNT(*) + 1
                               FROM v_leaderboard o
@@ -219,6 +231,8 @@ public class RunDao {
                         rs.getInt("best_score"),
                         rs.getInt("total_runs"),
                         rs.getInt("max_depth"),
+                        rs.getInt("hidden_runs"),
+                        rs.getInt("boss_clears"),
                         rs.getString("last_played")),
                 username);
         return rows.stream().findFirst();
@@ -232,7 +246,9 @@ public class RunDao {
                        COALESCE(SUM(kills), 0) AS total_kills,
                        COALESCE(MAX(score), 0) AS top_score,
                        COALESCE(ROUND(AVG(score)), 0) AS avg_score,
-                       COALESCE(ROUND(AVG(duration_s)), 0) AS avg_duration_s
+                       COALESCE(ROUND(AVG(duration_s)), 0) AS avg_duration_s,
+                       SUM(CASE WHEN hidden = 1 THEN 1 ELSE 0 END) AS hidden_runs,
+                       SUM(CASE WHEN boss_cleared = 1 THEN 1 ELSE 0 END) AS boss_clears
                   FROM runs
                  WHERE finished_at IS NOT NULL
                 """);
@@ -266,6 +282,7 @@ public class RunDao {
 
         List<RecentRun> recent = jdbc.query("""
                 SELECT r.id, p.username, r.score, r.depth, r.kills, r.duration_s,
+                       r.hidden, r.boss_cleared,
                        DATE_FORMAT(r.finished_at, '%Y-%m-%d %H:%i:%s') AS finished_at
                   FROM runs r
                   JOIN players p ON p.id = r.player_id
@@ -280,6 +297,8 @@ public class RunDao {
                         rs.getInt("depth"),
                         rs.getInt("kills"),
                         rs.getInt("duration_s"),
+                        rs.getBoolean("hidden"),
+                        rs.getBoolean("boss_cleared"),
                         rs.getString("finished_at")),
                 Math.max(1, Math.min(50, recentLimit)));
 
@@ -290,6 +309,8 @@ public class RunDao {
                 intOf(agg.get("top_score")),
                 intOf(agg.get("avg_score")),
                 intOf(agg.get("avg_duration_s")),
+                intOf(agg.get("hidden_runs")),
+                intOf(agg.get("boss_clears")),
                 depthCounts,
                 weaponCounts,
                 recent);
