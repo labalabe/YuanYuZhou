@@ -4,7 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
+<!-- 战绩页必须每次拿最新脚本，避免旧缓存导致"切换玩家不更新" -->
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
 <title>尸潮森林 VR · 全服战绩榜</title>
+<link rel="icon" href="data:,">
 <style>
   :root {
     --bg: #080c0a;
@@ -506,6 +511,7 @@
   };
 
   var loading = false;
+  var lookupSeq = 0;   // 防止快速切换玩家时，旧请求后返回覆盖新选择
 
   // ---------- 工具函数 ----------
 
@@ -898,8 +904,10 @@
       return;
     }
     box.innerHTML = '<p class="me-hint">正在查询 ' + esc(name) + ' …</p>';
+    var seq = ++lookupSeq;
     try {
       var card = await api('/api/leaderboard/player?name=' + encodeURIComponent(name));
+      if (seq !== lookupSeq) return;   // 已有更新的选择，丢弃这次旧响应
       state.me = card.username;
       renderPlayerCard(card);
       renderBoard();
@@ -907,6 +915,7 @@
         try { history.replaceState(null, '', '?player=' + encodeURIComponent(card.username)); } catch (_) { /* 忽略 */ }
       }
     } catch (err) {
+      if (seq !== lookupSeq) return;   // 旧请求的失败也不应覆盖新选择
       state.me = null;
       renderBoard();
       var msg = err && err.status ? err.message : friendlyError(err);
