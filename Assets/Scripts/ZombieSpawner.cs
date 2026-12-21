@@ -236,4 +236,19 @@ public class ZombieSpawner : MonoBehaviour
     {
         return !_spawning && AliveCount == 0;
     }
+
+    /// <summary>退回主菜单/重开前清场：停用所有存活僵尸、停止刷怪、重置波次计数。</summary>
+    public void DespawnAll()
+    {
+        _spawning = false;
+        _toSpawn = 0;
+        AliveCount = 0;
+        SpawnedThisWave = 0;
+        // 用快照遍历，Deactivate 可能会改动 Active 列表
+        var snapshot = new List<Zombie>(Zombie.Active);
+        for (int i = 0; i < snapshot.Count; i++)
+            if (snapshot[i] != null) snapshot[i].Deactivate();
+        for (int i = 0; i < _pool.Count; i++)
+            if (_pool[i] != null && _pool[i].gameObject.activeSelf) _pool[i].Deactivate();
+    }
 }

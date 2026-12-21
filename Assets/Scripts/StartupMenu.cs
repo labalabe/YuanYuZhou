@@ -63,6 +63,19 @@ public class StartupMenu : MonoBehaviour
 
     public bool IsOpen { get { return !_done; } }
 
+    /// <summary>退回主菜单时重新打开：重置完成标记、回到第一页、复用已有面板骨架（Start 只在首次创建时自动调用）。</summary>
+    public void Reopen()
+    {
+        _done = false;
+        _code = "";
+        gameObject.SetActive(true);
+        SnapToHead();
+        transform.position = _targetPos;
+        transform.rotation = _targetRot;
+        transform.localScale = Vector3.one * 1.7f;
+        Show(Page.Mode);
+    }
+
     void Start()
     {
         SnapToHead();

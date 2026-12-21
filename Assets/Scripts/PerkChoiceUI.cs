@@ -48,7 +48,19 @@ public class PerkChoiceUI : MonoBehaviour
     float _elapsed;
     bool _confirmLatch;
 
+    // 一次性刷新：每次选牌开始时重置，点一次后本次选牌不再出现刷新按钮。
+    bool _refreshEnabled;      // 本类选牌是否允许刷新（由 GameManager 决定：固定配置页不允许）
+    bool _refreshUsed;
+    GameObject _refreshButton;
+
     public bool IsActive { get { return _active; } }
+
+    /// <summary>开始新一轮选牌：允许一次刷新（若该页支持）。</summary>
+    public void ResetRefresh(bool enabled)
+    {
+        _refreshEnabled = enabled;
+        _refreshUsed = false;
+    }
 
     // ---- 对外入口 ----
 
@@ -111,6 +123,62 @@ public class PerkChoiceUI : MonoBehaviour
             _keys.Add(options[i].Key);
             _baseColors.Add(options[i].Accent);
         }
+
+        // 一次性刷新按钮：放在牌阵正下方中央，本次选牌仅出现一次，点掉后由 GameManager 重洗
+        if (_refreshEnabled && !_refreshUsed)
+        {
+            Vector3 btnPos = headPos + fwd * Distance;
+            btnPos.y = headPos.y - 0.08f - CardH * 0.5f - 0.09f;
+            _refreshButton = BuildRefreshButton(btnPos, headPos);
+            _cards.Add(_refreshButton);
+            _keys.Add("refresh");
+            _baseColors.Add(new Color(0.42f, 0.82f, 1f));
+        }
+    }
+
+    GameObject BuildRefreshButton(Vector3 pos, Vector3 headPos)
+    {
+        var root = new GameObject("Btn_refresh");
+        root.transform.SetParent(transform, false);
+        root.transform.position = pos;
+        root.transform.rotation = Quaternion.LookRotation(pos - headPos);
+
+        Color accent = new Color(0.42f, 0.82f, 1f);
+        Vector2 size = new Vector2(0.30f, 0.085f);
+
+        var frame = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        frame.name = "Frame";
+        frame.transform.SetParent(root.transform, false);
+        frame.transform.localScale = new Vector3(size.x + 0.012f, size.y + 0.012f, 0.004f);
+        frame.transform.localPosition = new Vector3(0f, 0f, 0.006f);
+        Kill(frame.GetComponent<Collider>());
+        var fm = new Material(Shader.Find("Standard"));
+        fm.color = accent * 0.22f;
+        fm.EnableKeyword("_EMISSION");
+        fm.SetColor("_EmissionColor", accent * 0.9f);
+        frame.GetComponent<Renderer>().sharedMaterial = fm;
+        _frameMats.Add(fm);
+
+        var face = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        face.name = "Face";
+        face.transform.SetParent(root.transform, false);
+        face.transform.localScale = new Vector3(size.x, size.y, 0.004f);
+        Kill(face.GetComponent<Collider>());
+        var faceMat = new Material(Shader.Find("Standard"));
+        faceMat.color = new Color(0.06f, 0.12f, 0.18f);
+        faceMat.EnableKeyword("_EMISSION");
+        faceMat.SetColor("_EmissionColor", accent * 0.28f);
+        face.GetComponent<Renderer>().sharedMaterial = faceMat;
+
+        MakeText(root.transform, new Vector3(0f, 0f, -0.004f), "↻ 刷新一次 (1/1)",
+            0.0052f, 56, new Color(0.72f, 0.92f, 1f), FontStyle.Bold,
+            TextAnchor.MiddleCenter, 0f);
+
+        var box = root.AddComponent<BoxCollider>();
+        box.size = new Vector3(size.x, size.y, 0.03f);
+        box.center = new Vector3(0f, 0f, 0.004f);
+        _colliders.Add(box);
+        return root;
     }
 
     // ---- 构建 ----
@@ -354,8 +422,10 @@ public class PerkChoiceUI : MonoBehaviour
             float t = Vector3.Dot(ct.position - origin, n) / denom;
             if (t <= 0f || t >= bestDist) continue;
             Vector3 local = ct.InverseTransformPoint(origin + dir * t);
-            if (Mathf.Abs(local.x) <= CardW * 0.5f + 0.02f
-             && Mathf.Abs(local.y) <= CardH * 0.5f + 0.02f)
+            // 用碰撞体实际尺寸判定：刷新按钮比普通卡小，不能用 CardW/CardH 常量
+            var box = _colliders[i];
+            if (Mathf.Abs(local.x) <= box.size.x * 0.5f + 0.02f
+             && Mathf.Abs(local.y) <= box.size.y * 0.5f + 0.02f)
             {
                 bestIndex = i;
                 bestDist = t;
@@ -442,6 +512,20 @@ public class PerkChoiceUI : MonoBehaviour
     void Finish()
     {
         var key = _pickedIndex >= 0 && _pickedIndex < _keys.Count ? _keys[_pickedIndex] : "";
+
+        // 一次性刷新：不结束选牌，标记本次已用完，清掉旧卡后回调让 GameManager 重新洗牌。
+        if (key == "refresh")
+        {
+            _refreshUsed = true;
+            _active = false;
+            _pickTimer = -1f;
+            _hoverIndex = -1;
+            _pickedIndex = -1;
+            Clear();
+            if (OnOptionPicked != null) OnOptionPicked("refresh");
+            return;
+        }
+
         _active = false;
         _pickTimer = -1f;
         _hoverIndex = -1;
@@ -474,6 +558,7 @@ public class PerkChoiceUI : MonoBehaviour
         _baseColors.Clear();
         _particles.Clear();
         _pickedIndex = -1;
+        _refreshButton = null;
     }
 
     void OnDestroy()

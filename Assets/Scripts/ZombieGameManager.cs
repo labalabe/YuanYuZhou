@@ -81,8 +81,12 @@ public class ZombieGameManager : MonoBehaviour
     CampScene _campScene;       // 复活点篝火场景（固定装饰，常驻显示）
     BossHealthBar _bossBar;     // 隐藏关卡双生 BOSS 剩余血量条（只在 BOSS 战显示）
     StartupMenu _startup;    // 刚进入游戏时的模式选择界面
+    PauseMenu _pause;        // 游戏途中常驻的暂停按钮 + 面板（继续/重开/退回主菜单）
+    bool _paused;            // 暂停中：冻结世界（timeScale=0）并禁用武器
     bool _startupDone;       // 选完模式才允许开局（也挡住 A 键重开的误触）
     string _restNote;        // 本阶段选了「休整」时，进层横幅附带的回血提示
+    enum ChoiceKind { None, Loadout, Perk, ZombieBuff }
+    ChoiceKind _choiceKind;  // 当前选牌类型，供「刷新一次」按钮重洗用
 
     // ---------- 隐藏关卡 / 双生 BOSS ----------
     /// <summary>BOSS 体力 = 普通僵尸基准体力的 60 倍（原 6 倍 × 10）。</summary>
@@ -101,8 +105,8 @@ public class ZombieGameManager : MonoBehaviour
     TextMesh _bossCountdownText;
     public bool IsBossRun { get { return _bossRun; } }
     public float BossDamage { get { return _bossDamage; } }
-    /// <summary>两只 BOSS 的总血量，用于 HUD 的伤害进度与血量条满值。</summary>
-    public float BossTotalHealth { get { return Layers[0].Hp * BossHealthMul * 2f; } }
+    /// <summary>两只 BOSS 的总血量，用于 HUD 的伤害进度与血量条满值。继承本局所选僵尸强化牌的血量加成。</summary>
+    public float BossTotalHealth { get { return Layers[0].Hp * BossHealthMul * ZombieBuffs.HpMul * 2f; } }
     /// <summary>场上两只 BOSS 当前剩余血量合计，血量条每帧读它。</summary>
     public float BossHealthRemaining
     {
@@ -247,6 +251,15 @@ public class ZombieGameManager : MonoBehaviour
         _startup.LeftHand = _rig.LeftController;
         _startup.RightHand = _rig.RightController;
         _startup.OnDone = OnStartupDone;
+
+        // 游戏途中常驻右下角暂停按钮；选完模式开局后才显示
+        var pauseGo = new GameObject("PauseMenu");
+        _pause = pauseGo.AddComponent<PauseMenu>();
+        _pause.Head = _rig.Camera.transform;
+        _pause.LeftHand = _rig.LeftController;
+        _pause.RightHand = _rig.RightController;
+        _pause.OnAction = OnPauseAction;
+        _pause.Hide();
     }
 
     void OnStartupDone(string mode)
@@ -260,8 +273,78 @@ public class ZombieGameManager : MonoBehaviour
         StartRun();
     }
 
+    /// <summary>暂停面板三个选项：继续 / 重新开始 / 退回主菜单。</summary>
+    void OnPauseAction(string action)
+    {
+        if (action == "resume") { ResumeGame(); return; }
+        if (action == "restart")
+        {
+            ResumeGame();
+            StartRun();          // 重置本局（保留当前联机房间与模式）
+            return;
+        }
+        if (action == "menu")
+        {
+            ResumeGame();
+            ReturnToMainMenu();
+        }
+    }
+
+    void PauseGame()
+    {
+        if (_paused) return;
+        _paused = true;
+        Time.timeScale = 0f;
+        // 暂停时禁用武器，避免扣扳机仍开火（武器 Update 里走的是实时输入，不看 deltaTime）
+        SetWeaponActive(_sword, false);
+        SetWeaponActive(_rifle, false);
+    }
+
+    void ResumeGame()
+    {
+        if (!_paused) return;
+        _paused = false;
+        Time.timeScale = 1f;
+        if (_pause != null) _pause.ClosePanel();
+        // 恢复武器的可见性由 loadout 决定，不能无条件全开
+        SetWeaponActive(_sword, _hasSword);
+        SetWeaponActive(_rifle, _hasGun);
+    }
+
+    /// <summary>退回主菜单：结束本局、清场、重新显示模式选择面板。</summary>
+    void ReturnToMainMenu()
+    {
+        _runActive = false;
+        _phase = Phase.Settle;
+        _bossCountdown = false;
+        CoopBridge.ReportRunOver(false);
+        if (_spawner != null) _spawner.DespawnAll();
+        if (_choiceUI != null) _choiceUI.ClearNow();
+        if (_backpack != null) _backpack.Hide();
+        if (_bossBar != null) _bossBar.gameObject.SetActive(false);
+        if (_bossCountdownText != null) _bossCountdownText.gameObject.SetActive(false);
+        if (_banner != null) _banner.text = "";
+        SetWeaponActive(_sword, false);
+        SetWeaponActive(_rifle, false);
+        CoopClient.DisableCoop();
+        _startupDone = false;
+        if (_startup == null)
+        {
+            var menu = new GameObject("StartupMenu");
+            _startup = menu.AddComponent<StartupMenu>();
+            _startup.OnDone = OnStartupDone;
+        }
+        _startup.Head = _rig.Camera.transform;
+        _startup.LeftHand = _rig.LeftController;
+        _startup.RightHand = _rig.RightController;
+        // 委托热重载兜底：Start() 里已设过，这里再确保一次
+        _startup.OnDone = OnStartupDone;
+        _startup.Reopen();
+    }
+
     void OnDestroy()
     {
+        Time.timeScale = 1f;
         BackendClient.OnRunResult -= OnRemoteResult;
     }
 
@@ -304,6 +387,8 @@ public class ZombieGameManager : MonoBehaviour
 
     void StartRun()
     {
+        // 重开/新局前清场：停掉旧僵尸与未完成的刷怪，避免残留敌人
+        if (_spawner != null) _spawner.DespawnAll();
         Perks.Reset();
         ZombieBuffs.Reset();
         _loadout = Loadout.Dual;
@@ -350,6 +435,8 @@ public class ZombieGameManager : MonoBehaviour
         // 开局配置只在普通局选一次；隐藏关由第五层清场进入，直接沿用当前武器与卡牌
         _banner.text = "选择开局配置";
         _banner.color = new Color(0.8f, 0.85f, 1f);
+        _choiceKind = ChoiceKind.Loadout;
+        _choiceUI.ResetRefresh(false);   // 开局配置是固定三选一，不提供刷新
 
         var opts = new List<PerkChoiceUI.Option>
         {
@@ -375,6 +462,15 @@ public class ZombieGameManager : MonoBehaviour
     void OnChoicePicked(string key)
     {
         if (string.IsNullOrEmpty(key)) key = "loadout:dual";
+
+        // 一次性刷新：按当前选牌类型重新生成候选，注意不要再重置刷新机会（否则变成无限刷新）
+        if (key == "refresh")
+        {
+            GameSfx.PlayReloadMagIn();
+            if (_choiceKind == ChoiceKind.Perk) ShowPerkChoice(false);
+            else if (_choiceKind == ChoiceKind.ZombieBuff) ShowZombieBuffChoice(false);
+            return;
+        }
 
         if (key.StartsWith("loadout:"))
         {
@@ -469,7 +565,7 @@ public class ZombieGameManager : MonoBehaviour
         // 背包图标常驻左侧，数值由 Update 状态驱动保持可见；玩家点图标自行展开查看
     }
 
-    void ShowPerkChoice()
+    void ShowPerkChoice(bool resetRefresh = true)
     {
         var opts = new List<PerkChoiceUI.Option>();
         foreach (var d in Perks.RollChoices(3, _hasSword, _hasGun))
@@ -496,6 +592,8 @@ public class ZombieGameManager : MonoBehaviour
             Tier = 1,                 // 休整不算强化牌，给中档绿色光粒
         });
 
+        _choiceKind = ChoiceKind.Perk;
+        if (resetRefresh) _choiceUI.ResetRefresh(true);    // 词条选牌：每次营地一次刷新机会
         _choiceUI.ShowOptions(opts);
         _banner.text = _bossRun ? "隐藏营地\n选择一张强化 或 休整" : "营地\n选择一张强化 或 休整";
         _banner.color = _bossRun ? new Color(0.6f, 1f, 0.78f) : new Color(0.55f, 0.95f, 1f);
@@ -525,7 +623,7 @@ public class ZombieGameManager : MonoBehaviour
     }
 
     /// <summary>营地第二步（一层结束后）：从最多 3 张僵尸强化牌里选一张，用僵尸变强换积分倍率。</summary>
-    bool ShowZombieBuffChoice()
+    bool ShowZombieBuffChoice(bool resetRefresh = true)
     {
         var buffs = ZombieBuffs.RollChoices(3);
         if (buffs.Count == 0) return false;
@@ -541,6 +639,8 @@ public class ZombieGameManager : MonoBehaviour
                 Tier = 1,
             });
         }
+        _choiceKind = ChoiceKind.ZombieBuff;
+        if (resetRefresh) _choiceUI.ResetRefresh(true);    // 僵尸强化选牌：一次刷新机会
         _choiceUI.ShowOptions(opts);
         _banner.text = _bossRun ? "僵尸强化\n选一张换伤害积分倍率" : "僵尸强化\n选择一张换积分倍率";
         _banner.color = new Color(1f, 0.55f, 0.35f);
@@ -605,8 +705,8 @@ public class ZombieGameManager : MonoBehaviour
 
     /// <summary>
     /// 隐藏关卡开场：先显示 3 秒倒计时 + 隐藏关卡提示文字，倒计时结束才刷 BOSS 并清掉提示文字。
-    /// 血量严格是普通僵尸基准的 60 倍（僵尸强化牌只换积分倍率，不再加 BOSS 血量）；
-    /// 速度/伤害/攻速仍受僵尸强化牌影响，让「沿用僵尸的强化牌」真正生效。
+    /// 血量 = 普通僵尸基准 × 60 × 本局所选僵尸强化牌的血量加成（铁骨/石肤等现在也会加在 BOSS 上）；
+    /// 速度/伤害/攻速同样受僵尸强化牌影响，让「沿用僵尸的强化牌」全面生效。
     /// 武器与已选卡牌全部沿用开局到第五层的积累，不重新选配置。
     /// </summary>
     void BeginBossLayer()
@@ -622,7 +722,7 @@ public class ZombieGameManager : MonoBehaviour
         if (CoopClient.IsClient)
             _banner.text = gate + "隐藏关卡\n[联机] 等待主机同步…";
         else
-            _banner.text = gate + "隐藏关卡 · 双生 BOSS\n左右两侧各一只  体力×60 (原×10)\n造成的伤害即积分";
+            _banner.text = gate + "隐藏关卡 · 双生 BOSS\n左右两侧各一只  体力×" + (60f * ZombieBuffs.HpMul).ToString("0") + "\n造成的伤害即积分";
         _banner.color = new Color(0.55f, 1f, 0.72f);
         // 倒计时期间不刷怪：血量条也先隐藏，倒计时结束再显示。
         if (_bossBar != null) _bossBar.gameObject.SetActive(false);
@@ -641,7 +741,8 @@ public class ZombieGameManager : MonoBehaviour
         // 隐藏关卡提示文字在倒计时结束后消失
         if (_banner != null) _banner.text = "";
 
-        float hp = Layers[0].Hp * BossHealthMul;
+        // 隐藏 BOSS 继承本局所选僵尸强化牌：血量、速度、伤害、攻速全部吃到加成。
+        float hp = Layers[0].Hp * BossHealthMul * ZombieBuffs.HpMul;
         float speed = 0.85f * ZombieBuffs.SpeedMul;
         if (_bossBar != null) _bossBar.gameObject.SetActive(true);
         // 联机队友不自己刷怪，等主机的 zspawn / zsync
@@ -711,6 +812,22 @@ public class ZombieGameManager : MonoBehaviour
         // 启动界面回调同样是委托，编辑器热重载会丢，每帧兜底重绑
         if (_startup != null && _startup.OnDone == null)
             _startup.OnDone = OnStartupDone;
+        if (_pause != null && _pause.OnAction == null)
+            _pause.OnAction = OnPauseAction;
+
+        // 暂停按钮：本局进行中常驻（选牌/战斗/BOSS 都可暂停），结算与启动菜单隐藏。
+        // 面板打开即冻结世界，关闭即恢复；用每帧状态驱动，防热重载残留。
+        if (_pause != null)
+        {
+            bool showPause = _runActive && _phase != Phase.Settle;
+            if (_pause.IsVisible != showPause)
+            {
+                if (showPause) _pause.Show();
+                else _pause.Hide();
+            }
+            if (_pause.IsOpen && !_paused) PauseGame();
+            else if (!_pause.IsOpen && _paused) ResumeGame();
+        }
 
         // 狂怒词条读这里：血量比例每帧同步，武器不需要持有 GameManager 引用。
         Perks.PlayerHpRatio = _maxHealth > 0f ? Mathf.Clamp01(_health / _maxHealth) : 1f;
