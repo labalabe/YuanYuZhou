@@ -221,83 +221,42 @@ public static class Foliage
 }
 
 /// <summary>
-/// 批量绘制植被。树和草都是静态的，每帧用 DrawMeshInstanced 一次性提交，
-/// 130 棵树 + 1600 丛草只占十几到二十个 DrawCall，且没有 GameObject 开销。
+/// 批量植被：为每株草/树创建真实的 MeshRenderer GameObject（材质已开启 GPU Instancing，
+/// Unity 自动合并成少量实例化 DrawCall，DrawCall 数量与旧方案一致）。
+///
+/// 为什么不再用 Graphics.DrawMeshInstanced：
+/// PICO 真机是 Vulkan + XR 双眼渲染（真机日志 single pass: false，即 Multi Pass）。
+/// 立即模式（Graphics.DrawMesh*）绘制在 XR 多通道下有兼容问题——只在第一个通道提交，
+/// 导致真机整个森林消失，而编辑器单相机预览却完全正常（这正是之前「编辑器有树、真机没树」的原因）。
+/// 真实 MeshRenderer 走 Unity 标准渲染管线：双眼都画、视锥剔除按每个物体世界包围盒计算，
+/// 既避开 bounds 误剔除，也彻底绕开 XR 通道的立即模式问题。
 /// </summary>
 public class InstancedFoliage : MonoBehaviour
 {
-    class Batch
-    {
-        public Mesh Mesh;
-        public Material Mat;
-        public Matrix4x4[] Matrices;
-    }
-
-    const int MaxPerCall = 1023;
-    readonly List<Batch> _batches = new List<Batch>();
-    // 每个原始 mesh 对应一份「包围盒已扩展」的绘制副本，避免污染 Resources 里的资产 mesh。
-    readonly Dictionary<Mesh, Mesh> _instancedMeshes = new Dictionary<Mesh, Mesh>();
-
+    /// <summary>Add 一批实例：每个矩阵生成一个静态 MeshRenderer。</summary>
     public void Add(Mesh mesh, Material mat, List<Matrix4x4> matrices)
     {
         if (mesh == null || mat == null || matrices == null || matrices.Count == 0) return;
 
-        // 关键：Unity 2022 的 Graphics.DrawMeshInstanced 没有 bounds 重载，视锥剔除只看 mesh.bounds。
-        // 松树原始 mesh 的 bounds 只有约 1m 高，但实例被放大到 9~13m 并散布在 88×88m 的地图上，
-        // 用原 bounds 会让整批树在相机看向别处时被误剔除（真机表现就是「树没加载出来」）。
-        // 这里给该 mesh 建一份副本并把副本 bounds 扩展为覆盖全部实例的包围盒，再用副本绘制。
-        Mesh drawMesh;
-        if (!_instancedMeshes.TryGetValue(mesh, out drawMesh) || drawMesh == null)
+        for (int i = 0; i < matrices.Count; i++)
         {
-            drawMesh = Instantiate(mesh);
-            drawMesh.name = mesh.name + "_InstancedBounds";
-            drawMesh.bounds = new Bounds(Vector3.zero, Vector3.zero);
-            _instancedMeshes[mesh] = drawMesh;
-        }
-        Bounds cur = drawMesh.bounds;
-        cur.Encapsulate(ComputeBounds(mesh, matrices));
-        drawMesh.bounds = cur;
+            Matrix4x4 m = matrices[i];
+            var go = new GameObject("Foliage");
+            go.transform.SetParent(transform, false);
+            go.transform.localPosition = new Vector3(m.m03, m.m13, m.m23);
+            go.transform.localRotation = m.rotation;
+            go.transform.localScale = m.lossyScale;
+            go.isStatic = true;
 
-        for (int start = 0; start < matrices.Count; start += MaxPerCall)
-        {
-            int n = Mathf.Min(MaxPerCall, matrices.Count - start);
-            var arr = new Matrix4x4[n];
-            matrices.CopyTo(start, arr, 0, n);
-            _batches.Add(new Batch { Mesh = drawMesh, Mat = mat, Matrices = arr });
+            var mf = go.AddComponent<MeshFilter>();
+            mf.sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = mat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
         }
     }
 
-    /// <summary>
-    /// 按每个实例矩阵变换 mesh.bounds 再合并，得到真正覆盖整批实例的包围盒；
-    /// 末尾 Expand 留余量，避免 VR 头部快速转动时边缘树被闪剔。
-    /// </summary>
-    static Bounds ComputeBounds(Mesh mesh, List<Matrix4x4> mats)
-    {
-        Bounds local = mesh.bounds;
-        var b = new Bounds(mats[0].MultiplyPoint3x4(local.center), Vector3.zero);
-        for (int i = 0; i < mats.Count; i++)
-        {
-            Vector3 c = mats[i].MultiplyPoint3x4(local.center);
-            Vector3 e = mats[i].MultiplyVector(local.extents);
-            e = new Vector3(Mathf.Abs(e.x), Mathf.Abs(e.y), Mathf.Abs(e.z));
-            b.Encapsulate(new Bounds(c, e * 2f));
-        }
-        b.Expand(2f);
-        return b;
-    }
-
-    void Update()
-    {
-        DrawNow();
-    }
-
-    /// <summary>编辑器预览工具会手动调一次，因为编辑模式下 Update 不会跑。</summary>
-    public void DrawNow()
-    {
-        for (int i = 0; i < _batches.Count; i++)
-        {
-            var b = _batches[i];
-            Graphics.DrawMeshInstanced(b.Mesh, 0, b.Mat, b.Matrices, b.Matrices.Length);
-        }
-    }
+    // 编辑模式预览工具会手动调一次；现在用真实 MeshRenderer，无需手动绘制。
+    public void DrawNow() { }
 }

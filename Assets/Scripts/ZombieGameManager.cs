@@ -80,6 +80,7 @@ public class ZombieGameManager : MonoBehaviour
     BackpackUI _backpack;
     CampScene _campScene;       // 复活点篝火场景（固定装饰，常驻显示）
     BossHealthBar _bossBar;     // 隐藏关卡双生 BOSS 剩余血量条（只在 BOSS 战显示）
+    PlayerHealthBar _playerBar; // 玩家血量条：视野中间偏左下常驻（一局内随时可见）
     StartupMenu _startup;    // 刚进入游戏时的模式选择界面
     PauseMenu _pause;        // 游戏途中常驻的暂停按钮 + 面板（继续/重开/退回主菜单）
     SettleMenu _settle;      // 对局结算面板（再来一局 / 返回主菜单）
@@ -238,6 +239,8 @@ public class ZombieGameManager : MonoBehaviour
         BuildHud();
         _bossBar = BossHealthBar.Create(_rig.Camera.transform);
         _bossBar.gameObject.SetActive(false);
+        _playerBar = PlayerHealthBar.Create(_rig.Camera.transform);
+        _playerBar.gameObject.SetActive(false);
         BackendClient.OnRunResult += OnRemoteResult;
 
         // 刚进入游戏先显示登录 / 模式选择界面；选完才开局。
@@ -949,6 +952,17 @@ public class ZombieGameManager : MonoBehaviour
             // 满值 = 两只 BOSS 的总血量（普通基准 ×60 ×2）
             if (showBossBar)
                 _bossBar.Set(BossHealthRemaining, BossTotalHealth);
+        }
+
+        // 玩家血量条：中间偏左下常驻，整局（选牌/营地/战斗/隐藏关）都显示，只有启动菜单与结算隐藏。
+        // 每帧状态驱动，避免热重载/引用重建后残留的 SetActive(true) 让血条乱显示。
+        if (_playerBar != null)
+        {
+            bool showPlayerBar = _runActive;
+            if (_playerBar.gameObject.activeSelf != showPlayerBar)
+                _playerBar.gameObject.SetActive(showPlayerBar);
+            if (showPlayerBar)
+                _playerBar.Set(_health, _maxHealth);
         }
 
         // 倒计时数字只在隐藏关倒计时的 3 秒内显示，其它情况一律强制隐藏（防热重载残留）。
