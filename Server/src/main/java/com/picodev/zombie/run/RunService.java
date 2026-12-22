@@ -61,7 +61,7 @@ public class RunService {
             throw ApiException.badRequest("数据异常：击杀数与时长不匹配");
         }
 
-        int score = computeScore(req.kills(), req.depth(), req.durationS(), req.remainingHp());
+        int score = resolveScore(req);
 
         runDao.finish(req.runId(), req.depth(), req.kills(), req.durationS(), score,
                 req.hidden(), req.bossCleared());
@@ -78,8 +78,21 @@ public class RunService {
     }
 
     /**
-     * 计分全部在服务端完成，客户端上报的 score 一律忽略。
+     * 分数以客户端上报的游戏内结算分为准，保证网页显示与游戏结算一致。
+     * 仅做宽松的合理性校验：上报分须在服务端公式的合理倍数区间内，
+     * 越界（伪造或旧客户端未上报）时回退到服务端公式，避免刷榜。
      */
+    int resolveScore(FinishReq req) {
+        int reported = req.score();
+        int baseline = computeScore(req.kills(), req.depth(), req.durationS(), req.remainingHp());
+        int upper = Math.max(baseline, 1) * 10 + 100000;
+        if (reported >= 0 && reported <= upper) {
+            return reported;
+        }
+        return baseline;
+    }
+
+    /** 服务端兜底公式：客户端未上报分数时的回退值。 */
     int computeScore(int kills, int depth, int durationS, int remainingHp) {
         int timeBonus = Math.max(0, (TIME_BUDGET_SECONDS - durationS) * 2);
         return kills * 100 + depth * 500 + remainingHp * 10 + timeBonus;

@@ -48,6 +48,7 @@ public class BackendClient : MonoBehaviour
         public int kills;
         public int durationS;
         public int remainingHp;
+        public int score;          // 游戏内结算分（命中/爆头/伤害×强化倍率），网页应显示此值
         public bool hidden;
         public bool bossCleared;
         public string[] perkIds;
@@ -84,6 +85,7 @@ public class BackendClient : MonoBehaviour
         public int kills;
         public int durationS;
         public int remainingHp;
+        public int score;          // 离线补传也要带上游戏结算分，保证补传后网页分数一致
         public bool hidden;
         public bool bossCleared;
         public string perkIdsJson;
@@ -200,7 +202,7 @@ public class BackendClient : MonoBehaviour
 
     /// <summary>一局结束（GameManager.EndRun 调用）：有网就上报，没网入本地队列。</summary>
     public static void SubmitRun(int depth, int kills, int durationS, int remainingHp,
-                                 bool hidden, bool bossCleared,
+                                 int score, bool hidden, bool bossCleared,
                                  string[] perkIds, string weaponPath)
     {
         if (Instance == null) return;
@@ -210,6 +212,7 @@ public class BackendClient : MonoBehaviour
             kills = kills,
             durationS = durationS,
             remainingHp = remainingHp,
+            score = score,
             hidden = hidden,
             bossCleared = bossCleared,
             perkIdsJson = JsonUtility.ToJson(new PerkIdsWrap { items = perkIds ?? new string[0] }),
@@ -429,6 +432,7 @@ public class BackendClient : MonoBehaviour
             kills = run.kills,
             durationS = run.durationS,
             remainingHp = run.remainingHp,
+            score = run.score,
             hidden = run.hidden,
             bossCleared = run.bossCleared,
             perkIds = ParsePerkIds(run.perkIdsJson),

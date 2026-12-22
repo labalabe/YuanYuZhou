@@ -26,6 +26,7 @@ public final class RunDtos {
             @Min(value = 0, message = "kills 不能为负") int kills,
             @Min(value = 0, message = "durationS 不能为负") int durationS,
             @Min(value = 0, message = "remainingHp 不能为负") int remainingHp,
+            @Min(value = 0, message = "score 不能为负") int score,
             boolean hidden,
             boolean bossCleared,
             List<String> perkIds,
@@ -33,7 +34,7 @@ public final class RunDtos {
     ) {
     }
 
-    /** score 由服务端重算，不采信客户端上报值；rank=0 表示未上榜，totalPlayers 为已上榜人数 */
+    /** score 采信客户端上报的游戏内结算分（经合理性校验）；rank=0 表示未上榜，totalPlayers 为已上榜人数 */
     public record FinishResp(int score, int bestScore, int totalRuns, List<String> newUnlocks,
                              int rank, int totalPlayers) {
     }

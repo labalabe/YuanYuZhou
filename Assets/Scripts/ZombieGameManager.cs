@@ -1254,7 +1254,7 @@ public class ZombieGameManager : MonoBehaviour
             int reportedDepth = _bossRun ? Layers.Length : Mathf.Min(_layer + 1, Layers.Length);
             BackendClient.SubmitRun(reportedDepth, _kills,
                 Mathf.FloorToInt(_runTime), Mathf.Max(0, Mathf.CeilToInt(_health)),
-                _bossRun, _bossRun && victory,
+                _score, _bossRun, _bossRun && victory,
                 CollectPerkIds(), WeaponPathKey());
         }
     }
